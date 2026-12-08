@@ -1,0 +1,59 @@
+// Halación — pase 2: difusión circular (espiral áurea, 48 muestras)
+uniform texture2d image;
+uniform float2 uv_size;
+uniform float spread;
+
+uniform float4x4 ViewProj;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float3 srgb_to_linear(float3 c)
+{
+	c = max(c, float3(0.0, 0.0, 0.0));
+	float3 lo = c / 12.92;
+	float3 hi = pow((c + 0.055) / 1.055, float3(2.4, 2.4, 2.4));
+	return lerp(hi, lo, step(c, float3(0.04045, 0.04045, 0.04045)));
+}
+
+float4 PSGlow(VertData v_in) : TARGET
+{
+	float radius = spread * 0.01 * uv_size.y;
+	float3 acc = float3(0.0, 0.0, 0.0);
+	float wsum = 0.0;
+	for (int i = 0; i < 48; i++) {
+		float fi = float(i);
+		float r = sqrt((fi + 0.5) / 48.0);
+		float th = fi * 2.3999632;
+		float2 off = float2(cos(th), sin(th)) * r * radius / uv_size;
+		float w = 1.0 - r * 0.8; // núcleo más denso, cola suave
+		acc += image.SampleLevel(def_sampler, v_in.uv + off, 0.0).rgb * w;
+		wsum += w;
+	}
+	return float4(acc / wsum, 1.0);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSGlow(v_in);
+	}
+}

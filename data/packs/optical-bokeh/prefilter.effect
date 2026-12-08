@@ -1,0 +1,92 @@
+// Schnusky Optical Bokeh — pase 1 (media resolución)
+// Linealiza, reconstruye la energía de las altas luces y calcula el
+// círculo de confusión (CoC). Salida: rgb lineal + CoC en alfa.
+
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float2 image_texel;
+
+uniform texture2d focus_source;
+uniform float focus_source_valid;
+uniform float depth_mode;
+uniform float focal_distance;
+uniform float depth_falloff;
+uniform float invert_mask;
+
+uniform float highlight_threshold;
+uniform float highlight_knee;
+uniform float highlight_gain;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float3 srgb_to_linear(float3 c)
+{
+	c = max(c, float3(0.0, 0.0, 0.0));
+	float3 lo = c / 12.92;
+	float3 hi = pow((c + 0.055) / 1.055, float3(2.4, 2.4, 2.4));
+	return lerp(hi, lo, step(c, float3(0.04045, 0.04045, 0.04045)));
+}
+
+float4 PSPrefilter(VertData v_in) : TARGET
+{
+	float2 uv = v_in.uv;
+	// 4 muestras bilineales a ±1 texel = caja 4×4 en resolución completa.
+	// Ensanchar la huella evita que las luces puntuales se vean
+	// "punteadas" dentro del disco (aliasing del kernel en espiral).
+	float2 o = image_texel;
+	float4 c = image.SampleLevel(def_sampler, uv + float2(-o.x, -o.y), 0.0)
+	         + image.SampleLevel(def_sampler, uv + float2( o.x, -o.y), 0.0)
+	         + image.SampleLevel(def_sampler, uv + float2(-o.x,  o.y), 0.0)
+	         + image.SampleLevel(def_sampler, uv + float2( o.x,  o.y), 0.0);
+	c *= 0.25;
+
+	float3 lin = srgb_to_linear(c.rgb);
+
+	// El video SDR recorta las luces en 1.0; aquí se les devuelve energía
+	// para que formen discos brillantes en lugar de una mancha gris.
+	float luma = dot(lin, float3(0.2126, 0.7152, 0.0722));
+	float boost = smoothstep(highlight_threshold,
+	                         highlight_threshold + max(highlight_knee, 0.001),
+	                         luma);
+	lin *= 1.0 + highlight_gain * boost * boost;
+
+	// CoC: 0 = nítido, 1 = desenfoque máximo
+	float coc = 1.0;
+	if (focus_source_valid > 0.5) {
+		float m = focus_source.SampleLevel(def_sampler, uv, 0.0).r;
+		if (invert_mask > 0.5)
+			m = 1.0 - m;
+		if (depth_mode < 0.5)
+			coc = 1.0 - m; // máscara: blanco = sujeto enfocado
+		else
+			coc = saturate(abs(m - focal_distance) * depth_falloff);
+	}
+
+	return float4(lin, coc);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSPrefilter(v_in);
+	}
+}

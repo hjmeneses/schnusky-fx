@@ -1,0 +1,60 @@
+// Halación — pase 3: suma el halo teñido y regresa a sRGB
+uniform texture2d image;
+uniform texture2d glow;
+uniform float strength;
+uniform float4 tint;
+
+uniform float4x4 ViewProj;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float3 srgb_to_linear(float3 c)
+{
+	c = max(c, float3(0.0, 0.0, 0.0));
+	float3 lo = c / 12.92;
+	float3 hi = pow((c + 0.055) / 1.055, float3(2.4, 2.4, 2.4));
+	return lerp(hi, lo, step(c, float3(0.04045, 0.04045, 0.04045)));
+}
+
+float3 linear_to_srgb(float3 c)
+{
+	c = saturate(c);
+	float3 lo = c * 12.92;
+	float3 hi = 1.055 * pow(c, float3(0.41666, 0.41666, 0.41666)) - 0.055;
+	return lerp(hi, lo, step(c, float3(0.0031308, 0.0031308, 0.0031308)));
+}
+
+float4 PSComposite(VertData v_in) : TARGET
+{
+	float4 src = image.SampleLevel(def_sampler, v_in.uv, 0.0);
+	float3 g = glow.SampleLevel(def_sampler, v_in.uv, 0.0).rgb;
+	float gl = dot(g, float3(0.2126, 0.7152, 0.0722));
+	float3 c = srgb_to_linear(src.rgb) + srgb_to_linear(tint.rgb) * gl * strength;
+	return float4(linear_to_srgb(c), src.a);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSComposite(v_in);
+	}
+}

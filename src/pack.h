@@ -1,0 +1,104 @@
+/*
+ * Schnusky FX Engine — descriptor de "packs" de efectos.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * Un pack es una carpeta con un pack.json y uno o más archivos .effect.
+ * El manifiesto declara parámetros (que se convierten en UI y uniforms)
+ * y una cadena de pases. Nada de esto requiere recompilar el plugin.
+ */
+#pragma once
+
+#include <obs-module.h>
+#include <graphics/graphics.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define FX_MANIFEST_NAME "pack.json"
+#define FX_SOURCE_TEXTURE "source"
+
+enum fx_param_type {
+	FX_FLOAT,
+	FX_INT,
+	FX_BOOL,
+	FX_COLOR,
+	FX_LIST,
+	FX_SOURCE, /* textura renderizada desde otra fuente de OBS */
+	FX_IMAGE,  /* textura cargada desde un archivo de imagen */
+};
+
+struct fx_option {
+	char *label;
+	double value;
+};
+
+struct fx_param {
+	char *id; /* nombre del uniform en los .effect */
+	char *label;
+	char *group;
+	char *tooltip;
+	char *suffix;
+	enum fx_param_type type;
+	double min, max, step, def;
+	long long def_color; /* formato OBS: 0xAABBGGRR */
+	char *def_str;       /* fuente por nombre / ruta de imagen (absoluta) */
+	struct fx_option *options;
+	size_t option_count;
+};
+
+struct fx_input {
+	char *uniform; /* nombre del texture2d en el .effect */
+	char *texture; /* "source" o el "output" de un pase anterior */
+};
+
+struct fx_pass {
+	char *effect;    /* ruta relativa al pack */
+	char *technique; /* por defecto "Draw" */
+	char *output;    /* nombre de la textura que produce */
+	float scale;     /* resolución relativa a la fuente */
+	enum gs_color_format format;
+	struct fx_input *inputs;
+	size_t input_count;
+};
+
+struct fx_preset {
+	char *name;
+	obs_data_t *values; /* { "param_id": valor, ... } */
+};
+
+struct fx_pack {
+	char *id, *name, *version, *author, *description, *dir;
+	struct fx_param *params;
+	size_t param_count;
+	struct fx_pass *passes;
+	size_t pass_count;
+	struct fx_preset *presets;
+	size_t preset_count;
+};
+
+/* ---- descriptor ---- */
+void fx_pack_set_locale(const char *locale);
+struct fx_pack *fx_pack_load(const char *dir, char **error);
+void fx_pack_free(struct fx_pack *pack);
+const struct fx_param *fx_pack_find_param(const struct fx_pack *pack, const char *id);
+const struct fx_preset *fx_pack_find_preset(const struct fx_pack *pack, const char *name);
+void fx_pack_set_defaults(const struct fx_pack *pack, obs_data_t *settings);
+char *fx_pack_key(const struct fx_pack *pack, const char *param_id);
+char *fx_pack_path(const struct fx_pack *pack, const char *relative);
+uint64_t fx_dir_signature(const char *dir);
+
+/* ---- registro de packs instalados ---- */
+typedef void (*fx_registry_cb)(void *param, const char *id, const char *name, bool user);
+
+void fx_registry_init(const char *builtin_dir, const char *user_dir);
+void fx_registry_free(void);
+void fx_registry_rescan(void);
+size_t fx_registry_count(void);
+void fx_registry_enum(fx_registry_cb cb, void *param);
+char *fx_registry_dir_for(const char *id);
+const char *fx_registry_user_dir(void);
+
+#ifdef __cplusplus
+}
+#endif

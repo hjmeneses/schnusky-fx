@@ -1,0 +1,937 @@
+/*
+ * Schnusky FX Engine — filtro de video multipase que ejecuta packs.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * Flujo por cuadro:
+ *   1. La fuente de destino se renderiza a una textura ("source").
+ *   2. Las texturas de parámetros (otras fuentes, imágenes) se preparan.
+ *   3. Cada pase del pack dibuja a su propia textura (con su escala y
+ *      formato); el último pase dibuja directamente en la salida.
+ *
+ * Uniforms que el motor llena automáticamente si el .effect los declara:
+ *   uv_size, uv_pixel_interval   tamaño del pase actual
+ *   source_size                  tamaño de la fuente original
+ *   elapsed_time                 segundos desde que se creó el filtro
+ *   <tex>_texel, <tex>_size      para cada textura enlazada
+ *   <tex>_valid                  1.0 si la textura opcional existe
+ */
+#include <obs-module.h>
+#include <graphics/image-file.h>
+#include <graphics/vec2.h>
+#include <graphics/vec3.h>
+#include <graphics/vec4.h>
+#include <util/dstr.h>
+#include <util/platform.h>
+#include <util/threading.h>
+
+#include <math.h>
+#include <string.h>
+
+#include "pack.h"
+
+#define S_PACK "pack"
+#define S_PRESET "preset"
+#define DEFAULT_PACK "optical-bokeh"
+#define GROUP_PREFIX "grp."
+#define HOT_RELOAD_INTERVAL 0.75f
+#define T(s) obs_module_text(s)
+
+struct fx_value {
+	/* lado de settings (protegido por lock) */
+	double num;
+	long long color;
+	char *str;
+
+	/* runtime: solo se toca en el hilo de gráficos */
+	obs_weak_source_t *weak;
+	char *weak_name;
+	gs_texrender_t *tr;
+	gs_image_file_t image;
+	char *image_path;
+	gs_texture_t *tex;
+};
+
+struct fx_trash {
+	struct fx_value *values;
+	size_t count;
+	struct fx_trash *next;
+};
+
+struct fx_filter {
+	obs_source_t *context;
+	pthread_mutex_t lock;
+
+	char *pack_id;
+	char *pack_dir; /* se conserva aunque el manifiesto falle */
+	struct fx_pack *pack;
+	struct fx_value *values;
+	uint64_t signature;
+	char *status; /* NULL = OK */
+
+	/* runtime */
+	bool compile_dirty;
+	bool compiled_ok;
+	gs_effect_t **effects;
+	gs_texrender_t **pass_tr;
+	size_t runtime_passes;
+	gs_texrender_t *src_tr;
+	struct fx_trash *trash;
+
+	float elapsed;
+	float check_timer;
+};
+
+/* ------------------------------------------------------------------------ */
+/* valores y recursos                                                       */
+
+static void free_value_runtime(struct fx_value *v)
+{
+	obs_weak_source_release(v->weak);
+	v->weak = NULL;
+	bfree(v->weak_name);
+	v->weak_name = NULL;
+	gs_texrender_destroy(v->tr);
+	v->tr = NULL;
+	gs_image_file_free(&v->image);
+	memset(&v->image, 0, sizeof(v->image));
+	bfree(v->image_path);
+	v->image_path = NULL;
+	v->tex = NULL;
+}
+
+/* requiere contexto de gráficos */
+static void free_values(struct fx_value *values, size_t count)
+{
+	for (size_t i = 0; values && i < count; i++) {
+		free_value_runtime(&values[i]);
+		bfree(values[i].str);
+	}
+	bfree(values);
+}
+
+/* requiere contexto de gráficos */
+static void empty_trash(struct fx_filter *f)
+{
+	while (f->trash) {
+		struct fx_trash *t = f->trash;
+		f->trash = t->next;
+		free_values(t->values, t->count);
+		bfree(t);
+	}
+}
+
+/* los valores viejos se liberan en el hilo de gráficos, no aquí */
+static void trash_values(struct fx_filter *f)
+{
+	if (!f->values)
+		return;
+	struct fx_trash *t = bzalloc(sizeof(*t));
+	t->values = f->values;
+	t->count = f->pack ? f->pack->param_count : 0;
+	t->next = f->trash;
+	f->trash = t;
+	f->values = NULL;
+}
+
+static void free_runtime(struct fx_filter *f)
+{
+	for (size_t i = 0; i < f->runtime_passes; i++) {
+		gs_effect_destroy(f->effects[i]);
+		gs_texrender_destroy(f->pass_tr[i]);
+	}
+	bfree(f->effects);
+	bfree(f->pass_tr);
+	f->effects = NULL;
+	f->pass_tr = NULL;
+	f->runtime_passes = 0;
+	f->compiled_ok = false;
+}
+
+static void set_status(struct fx_filter *f, const char *status)
+{
+	bfree(f->status);
+	f->status = status ? bstrdup(status) : NULL;
+}
+
+/* ------------------------------------------------------------------------ */
+/* settings                                                                 */
+
+static void read_values(struct fx_filter *f, obs_data_t *settings)
+{
+	struct fx_pack *pack = f->pack;
+	for (size_t i = 0; i < pack->param_count; i++) {
+		const struct fx_param *p = &pack->params[i];
+		struct fx_value *v = &f->values[i];
+		char *key = fx_pack_key(pack, p->id);
+		switch (p->type) {
+		case FX_FLOAT:
+		case FX_LIST:
+			v->num = obs_data_get_double(settings, key);
+			break;
+		case FX_INT:
+			v->num = (double)obs_data_get_int(settings, key);
+			break;
+		case FX_BOOL:
+			v->num = obs_data_get_bool(settings, key) ? 1.0 : 0.0;
+			break;
+		case FX_COLOR:
+			v->color = obs_data_get_int(settings, key);
+			break;
+		case FX_SOURCE:
+		case FX_IMAGE:
+			bfree(v->str);
+			v->str = bstrdup(obs_data_get_string(settings, key));
+			break;
+		}
+		bfree(key);
+	}
+}
+
+/* lock tomado */
+static void apply_settings(struct fx_filter *f, obs_data_t *settings, bool force_reload)
+{
+	const char *pack_id = obs_data_get_string(settings, S_PACK);
+	bool changed = force_reload || !f->pack_id || strcmp(f->pack_id, pack_id) != 0;
+
+	if (changed) {
+		char *err = NULL;
+		char *dir = fx_registry_dir_for(pack_id);
+		struct fx_pack *pack = NULL;
+		if (dir)
+			pack = fx_pack_load(dir, &err);
+		else {
+			struct dstr d = {0};
+			dstr_printf(&d, "%s '%s'", T("Status.PackNotFound"), pack_id);
+			err = d.array;
+		}
+		bfree(f->pack_dir);
+		f->pack_dir = dir;
+
+		trash_values(f);
+		fx_pack_free(f->pack);
+		f->pack = pack;
+		bfree(f->pack_id);
+		f->pack_id = bstrdup(pack_id);
+		f->compile_dirty = true;
+		f->signature = fx_dir_signature(f->pack_dir);
+		set_status(f, err);
+		if (err)
+			blog(LOG_WARNING, "[schnusky-fx] %s", err);
+		bfree(err);
+
+		if (pack)
+			f->values = bzalloc(sizeof(struct fx_value) * (pack->param_count ? pack->param_count : 1));
+	}
+
+	if (f->pack) {
+		fx_pack_set_defaults(f->pack, settings);
+		read_values(f, settings);
+	}
+}
+
+static void fx_update(void *data, obs_data_t *settings)
+{
+	struct fx_filter *f = data;
+	pthread_mutex_lock(&f->lock);
+	apply_settings(f, settings, false);
+	pthread_mutex_unlock(&f->lock);
+}
+
+/* ------------------------------------------------------------------------ */
+/* compilación                                                              */
+
+static void compile_pack(struct fx_filter *f)
+{
+	f->compile_dirty = false;
+	free_runtime(f);
+	if (!f->pack)
+		return;
+
+	struct fx_pack *pack = f->pack;
+	size_t n = pack->pass_count;
+	f->effects = bzalloc(sizeof(gs_effect_t *) * n);
+	f->pass_tr = bzalloc(sizeof(gs_texrender_t *) * n);
+	f->runtime_passes = n;
+
+	for (size_t i = 0; i < n; i++) {
+		char *path = fx_pack_path(pack, pack->passes[i].effect);
+		char *src = os_quick_read_utf8_file(path);
+		char *errors = NULL;
+		gs_effect_t *e = NULL;
+
+		/* gs_effect_create (no _from_file): las versiones de archivo
+		 * quedan en caché dentro de libobs y romperían el hot reload */
+		if (src)
+			e = gs_effect_create(src, path, &errors);
+
+		if (!e) {
+			struct dstr msg = {0};
+			dstr_printf(&msg, "%s %s:\n%s", T("Status.CompileError"), pack->passes[i].effect,
+				    errors ? errors : (src ? "?" : "no se pudo leer"));
+			blog(LOG_WARNING, "[schnusky-fx] %s", msg.array);
+			set_status(f, msg.array);
+			dstr_free(&msg);
+			bfree(errors);
+			bfree(src);
+			bfree(path);
+			free_runtime(f);
+			return;
+		}
+		f->effects[i] = e;
+		if (i + 1 < n)
+			f->pass_tr[i] = gs_texrender_create(pack->passes[i].format, GS_ZS_NONE);
+		bfree(errors);
+		bfree(src);
+		bfree(path);
+	}
+
+	f->compiled_ok = true;
+	set_status(f, NULL);
+	blog(LOG_INFO, "[schnusky-fx] pack '%s' compilado (%zu pases)", pack->id, n);
+}
+
+/* ------------------------------------------------------------------------ */
+/* render                                                                   */
+
+static void set_float(gs_effect_t *e, const char *name, float v)
+{
+	gs_eparam_t *p = gs_effect_get_param_by_name(e, name);
+	if (p)
+		gs_effect_set_float(p, v);
+}
+
+static void set_vec2(gs_effect_t *e, const char *name, float x, float y)
+{
+	gs_eparam_t *p = gs_effect_get_param_by_name(e, name);
+	if (p) {
+		struct vec2 v;
+		vec2_set(&v, x, y);
+		gs_effect_set_vec2(p, &v);
+	}
+}
+
+static void bind_texture(gs_effect_t *e, const char *name, gs_texture_t *tex)
+{
+	char buf[160];
+	gs_eparam_t *p = gs_effect_get_param_by_name(e, name);
+	if (p)
+		gs_effect_set_texture(p, tex);
+
+	float w = tex ? (float)gs_texture_get_width(tex) : 1.0f;
+	float h = tex ? (float)gs_texture_get_height(tex) : 1.0f;
+
+	snprintf(buf, sizeof(buf), "%s_texel", name);
+	set_vec2(e, buf, 1.0f / w, 1.0f / h);
+	snprintf(buf, sizeof(buf), "%s_size", name);
+	set_vec2(e, buf, w, h);
+	snprintf(buf, sizeof(buf), "%s_valid", name);
+	set_float(e, buf, tex ? 1.0f : 0.0f);
+}
+
+static void bind_params(struct fx_filter *f, gs_effect_t *e)
+{
+	struct fx_pack *pack = f->pack;
+	for (size_t i = 0; i < pack->param_count; i++) {
+		const struct fx_param *p = &pack->params[i];
+		struct fx_value *v = &f->values[i];
+
+		if (p->type == FX_SOURCE || p->type == FX_IMAGE) {
+			bind_texture(e, p->id, v->tex);
+			continue;
+		}
+
+		gs_eparam_t *ep = gs_effect_get_param_by_name(e, p->id);
+		if (!ep)
+			continue;
+		struct gs_effect_param_info info;
+		gs_effect_get_param_info(ep, &info);
+
+		if (p->type == FX_COLOR) {
+			struct vec4 c;
+			vec4_from_rgba(&c, (uint32_t)v->color);
+			if (info.type == GS_SHADER_PARAM_VEC4) {
+				gs_effect_set_vec4(ep, &c);
+			} else if (info.type == GS_SHADER_PARAM_VEC3) {
+				struct vec3 c3;
+				vec3_set(&c3, c.x, c.y, c.z);
+				gs_effect_set_vec3(ep, &c3);
+			}
+			continue;
+		}
+
+		/* el tipo lo decide el .effect: float, int o bool */
+		switch (info.type) {
+		case GS_SHADER_PARAM_FLOAT:
+			gs_effect_set_float(ep, (float)v->num);
+			break;
+		case GS_SHADER_PARAM_INT:
+			gs_effect_set_int(ep, (int)lround(v->num));
+			break;
+		case GS_SHADER_PARAM_BOOL:
+			gs_effect_set_bool(ep, v->num != 0.0);
+			break;
+		default:
+			break;
+		}
+	}
+}
+
+static gs_texture_t *render_into(gs_texrender_t *tr, obs_source_t *src, uint32_t w, uint32_t h, bool default_render)
+{
+	gs_texture_t *tex = NULL;
+	gs_texrender_reset(tr);
+	gs_blend_state_push();
+	gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+	if (gs_texrender_begin(tr, w, h)) {
+		struct vec4 clear;
+		vec4_zero(&clear);
+		gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
+		gs_ortho(0.0f, (float)w, 0.0f, (float)h, -100.0f, 100.0f);
+		if (default_render)
+			obs_source_default_render(src);
+		else
+			obs_source_video_render(src);
+		gs_texrender_end(tr);
+		tex = gs_texrender_get_texture(tr);
+	}
+	gs_blend_state_pop();
+	return tex;
+}
+
+static gs_texture_t *render_target(struct fx_filter *f, obs_source_t *target, obs_source_t *parent, uint32_t w,
+				   uint32_t h)
+{
+	if (!f->src_tr)
+		f->src_tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+	uint32_t flags = obs_source_get_output_flags(target);
+	bool custom = (flags & OBS_SOURCE_CUSTOM_DRAW) != 0;
+	bool async = (flags & OBS_SOURCE_ASYNC) != 0;
+	return render_into(f->src_tr, target, w, h, target == parent && !custom && !async);
+}
+
+static void prepare_param_textures(struct fx_filter *f, obs_source_t *parent)
+{
+	struct fx_pack *pack = f->pack;
+	for (size_t i = 0; i < pack->param_count; i++) {
+		const struct fx_param *p = &pack->params[i];
+		struct fx_value *v = &f->values[i];
+		v->tex = NULL;
+
+		if (p->type == FX_SOURCE) {
+			const char *name = v->str ? v->str : "";
+			if (!*name) {
+				free_value_runtime(v);
+				continue;
+			}
+			if (!v->weak_name || strcmp(v->weak_name, name) != 0) {
+				obs_weak_source_release(v->weak);
+				obs_source_t *s = obs_get_source_by_name(name);
+				v->weak = s ? obs_source_get_weak_source(s) : NULL;
+				obs_source_release(s);
+				bfree(v->weak_name);
+				v->weak_name = bstrdup(name);
+			}
+			obs_source_t *s = obs_weak_source_get_source(v->weak);
+			if (!s)
+				continue;
+			/* evita recursión: no podemos muestrearnos a nosotros */
+			if (s != parent && s != f->context) {
+				uint32_t sw = obs_source_get_width(s);
+				uint32_t sh = obs_source_get_height(s);
+				if (sw && sh) {
+					if (!v->tr)
+						v->tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+					v->tex = render_into(v->tr, s, sw, sh, false);
+				}
+			}
+			obs_source_release(s);
+
+		} else if (p->type == FX_IMAGE) {
+			char *path = fx_pack_path(pack, v->str ? v->str : "");
+			if (!v->image_path || strcmp(v->image_path, path) != 0) {
+				gs_image_file_free(&v->image);
+				memset(&v->image, 0, sizeof(v->image));
+				bfree(v->image_path);
+				v->image_path = bstrdup(path);
+				if (*path) {
+					gs_image_file_init(&v->image, path);
+					gs_image_file_init_texture(&v->image);
+					if (!v->image.loaded)
+						blog(LOG_WARNING, "[schnusky-fx] no se pudo cargar la imagen %s", path);
+				}
+			}
+			if (v->image.loaded)
+				v->tex = v->image.texture;
+			bfree(path);
+		}
+	}
+}
+
+static gs_texture_t *lookup_texture(struct fx_filter *f, size_t pass_idx, const char *name, gs_texture_t *src_tex,
+				    gs_texture_t **outs)
+{
+	if (strcmp(name, FX_SOURCE_TEXTURE) == 0)
+		return src_tex;
+	for (size_t j = pass_idx; j-- > 0;)
+		if (strcmp(f->pack->passes[j].output, name) == 0)
+			return outs[j];
+	return NULL;
+}
+
+static void setup_pass(struct fx_filter *f, size_t i, gs_effect_t *e, uint32_t ow, uint32_t oh, uint32_t w, uint32_t h,
+		       gs_texture_t *src_tex, gs_texture_t **outs)
+{
+	const struct fx_pass *pass = &f->pack->passes[i];
+	set_vec2(e, "uv_size", (float)ow, (float)oh);
+	set_vec2(e, "uv_pixel_interval", 1.0f / (float)ow, 1.0f / (float)oh);
+	set_vec2(e, "source_size", (float)w, (float)h);
+	set_float(e, "elapsed_time", f->elapsed);
+	for (size_t k = 0; k < pass->input_count; k++)
+		bind_texture(e, pass->inputs[k].uniform, lookup_texture(f, i, pass->inputs[k].texture, src_tex, outs));
+	bind_params(f, e);
+}
+
+static void draw_pass(gs_effect_t *e, const char *technique, uint32_t w, uint32_t h)
+{
+	while (gs_effect_loop(e, technique))
+		gs_draw_sprite(NULL, 0, w, h);
+}
+
+static void fx_render(void *data, gs_effect_t *unused)
+{
+	UNUSED_PARAMETER(unused);
+	struct fx_filter *f = data;
+
+	obs_source_t *target = obs_filter_get_target(f->context);
+	obs_source_t *parent = obs_filter_get_parent(f->context);
+	uint32_t w = target ? obs_source_get_base_width(target) : 0;
+	uint32_t h = target ? obs_source_get_base_height(target) : 0;
+
+	pthread_mutex_lock(&f->lock);
+	empty_trash(f);
+	if (f->compile_dirty)
+		compile_pack(f);
+
+	if (!target || !parent || !w || !h || !f->pack || !f->compiled_ok || !f->values) {
+		pthread_mutex_unlock(&f->lock);
+		obs_source_skip_video_filter(f->context);
+		return;
+	}
+
+	gs_texture_t *src_tex = render_target(f, target, parent, w, h);
+	if (!src_tex) {
+		pthread_mutex_unlock(&f->lock);
+		obs_source_skip_video_filter(f->context);
+		return;
+	}
+
+	prepare_param_textures(f, parent);
+
+	const struct fx_pack *pack = f->pack;
+	size_t n = pack->pass_count;
+	gs_texture_t *outs[32] = {0};
+	if (n > 32)
+		n = 32;
+
+	const bool prev_srgb = gs_framebuffer_srgb_enabled();
+	gs_enable_framebuffer_srgb(false);
+
+	for (size_t i = 0; i < n; i++) {
+		const struct fx_pass *pass = &pack->passes[i];
+		gs_effect_t *e = f->effects[i];
+		bool last = i + 1 == n;
+
+		if (last) {
+			/* el último pase dibuja directo en la salida del filtro */
+			setup_pass(f, i, e, w, h, w, h, src_tex, outs);
+			draw_pass(e, pass->technique, w, h);
+			break;
+		}
+
+		uint32_t ow = (uint32_t)fmaxf(1.0f, roundf(w * pass->scale));
+		uint32_t oh = (uint32_t)fmaxf(1.0f, roundf(h * pass->scale));
+		gs_texrender_t *tr = f->pass_tr[i];
+		gs_texrender_reset(tr);
+		gs_blend_state_push();
+		gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+		if (gs_texrender_begin(tr, ow, oh)) {
+			struct vec4 clear;
+			vec4_zero(&clear);
+			gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
+			gs_ortho(0.0f, (float)ow, 0.0f, (float)oh, -100.0f, 100.0f);
+			setup_pass(f, i, e, ow, oh, w, h, src_tex, outs);
+			draw_pass(e, pass->technique, ow, oh);
+			gs_texrender_end(tr);
+			outs[i] = gs_texrender_get_texture(tr);
+		}
+		gs_blend_state_pop();
+	}
+
+	gs_enable_framebuffer_srgb(prev_srgb);
+	pthread_mutex_unlock(&f->lock);
+}
+
+static void fx_tick(void *data, float seconds)
+{
+	struct fx_filter *f = data;
+	f->elapsed += seconds;
+	f->check_timer += seconds;
+	if (f->check_timer < HOT_RELOAD_INTERVAL)
+		return;
+	f->check_timer = 0.0f;
+
+	pthread_mutex_lock(&f->lock);
+	if (f->pack_dir && fx_dir_signature(f->pack_dir) != f->signature) {
+		blog(LOG_INFO, "[schnusky-fx] cambios en '%s': recargando", f->pack_id);
+		obs_data_t *settings = obs_source_get_settings(f->context);
+		apply_settings(f, settings, true);
+		obs_data_release(settings);
+	}
+	pthread_mutex_unlock(&f->lock);
+}
+
+/* ------------------------------------------------------------------------ */
+/* propiedades                                                              */
+
+static void add_pack_item(void *param, const char *id, const char *name, bool user)
+{
+	obs_property_t *list = param;
+	struct dstr label = {0};
+	dstr_printf(&label, "%s%s", name, user ? T("UserPackSuffix") : "");
+	obs_property_list_add_string(list, label.array, id);
+	dstr_free(&label);
+}
+
+static bool add_source_item(void *param, obs_source_t *source)
+{
+	obs_property_t *list = param;
+	if (obs_source_get_output_flags(source) & OBS_SOURCE_VIDEO) {
+		const char *name = obs_source_get_name(source);
+		if (name && *name)
+			obs_property_list_add_string(list, name, name);
+	}
+	return true;
+}
+
+static void remove_pack_props(obs_properties_t *props)
+{
+	char *names[256];
+	size_t count = 0;
+	obs_property_t *p = obs_properties_first(props);
+	while (p && count < 256) {
+		const char *name = obs_property_name(p);
+		if (strncmp(name, GROUP_PREFIX, strlen(GROUP_PREFIX)) == 0 || strcmp(name, S_PRESET) == 0 ||
+		    strcmp(name, "apply_preset") == 0 || strcmp(name, "pack_info") == 0 || strcmp(name, "status") == 0)
+			names[count++] = bstrdup(name);
+		if (!obs_property_next(&p))
+			break;
+	}
+	for (size_t i = 0; i < count; i++) {
+		obs_properties_remove_by_name(props, names[i]);
+		bfree(names[i]);
+	}
+}
+
+static void add_param_prop(obs_properties_t *sub, const struct fx_pack *pack, const struct fx_param *p)
+{
+	char *key = fx_pack_key(pack, p->id);
+	obs_property_t *prop = NULL;
+
+	switch (p->type) {
+	case FX_FLOAT:
+		prop = obs_properties_add_float_slider(sub, key, p->label, p->min, p->max, p->step);
+		if (p->suffix)
+			obs_property_float_set_suffix(prop, p->suffix);
+		break;
+	case FX_INT:
+		prop = obs_properties_add_int_slider(sub, key, p->label, (int)p->min, (int)p->max,
+						     (int)fmax(1.0, p->step));
+		if (p->suffix)
+			obs_property_int_set_suffix(prop, p->suffix);
+		break;
+	case FX_BOOL:
+		prop = obs_properties_add_bool(sub, key, p->label);
+		break;
+	case FX_COLOR:
+		prop = obs_properties_add_color_alpha(sub, key, p->label);
+		break;
+	case FX_LIST:
+		prop = obs_properties_add_list(sub, key, p->label, OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_FLOAT);
+		for (size_t i = 0; i < p->option_count; i++)
+			obs_property_list_add_float(prop, p->options[i].label, p->options[i].value);
+		break;
+	case FX_SOURCE:
+		prop = obs_properties_add_list(sub, key, p->label, OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+		obs_property_list_add_string(prop, T("None"), "");
+		obs_enum_scenes(add_source_item, prop);
+		obs_enum_sources(add_source_item, prop);
+		break;
+	case FX_IMAGE:
+		prop = obs_properties_add_path(sub, key, p->label, OBS_PATH_FILE,
+					       "Images (*.png *.jpg *.jpeg *.bmp *.tga *.gif *.webp)", pack->dir);
+		break;
+	}
+
+	if (prop && p->tooltip)
+		obs_property_set_long_description(prop, p->tooltip);
+	bfree(key);
+}
+
+static bool on_apply_preset(obs_properties_t *props, obs_property_t *property, void *data);
+
+static void build_pack_props(obs_properties_t *props, obs_data_t *settings, struct fx_filter *f)
+{
+	remove_pack_props(props);
+
+	const char *id = obs_data_get_string(settings, S_PACK);
+	char *dir = fx_registry_dir_for(id);
+	char *err = NULL;
+	struct fx_pack *pack = dir ? fx_pack_load(dir, &err) : NULL;
+	bfree(dir);
+
+	/* estado: error de carga, de compilación u OK */
+	char *status = NULL;
+	if (err) {
+		status = bstrdup(err);
+	} else if (!pack) {
+		status = bstrdup(T("Status.PackNotFound"));
+	} else if (f) {
+		pthread_mutex_lock(&f->lock);
+		if (f->status && f->pack_id && strcmp(f->pack_id, id) == 0)
+			status = bstrdup(f->status);
+		pthread_mutex_unlock(&f->lock);
+	}
+	obs_property_t *st = obs_properties_add_text(props, "status", status ? status : T("Status.OK"), OBS_TEXT_INFO);
+	obs_property_text_set_info_type(st, status ? OBS_TEXT_INFO_ERROR : OBS_TEXT_INFO_NORMAL);
+	bfree(status);
+	bfree(err);
+
+	if (!pack)
+		return;
+
+	fx_pack_set_defaults(pack, settings);
+
+	struct dstr info = {0};
+	dstr_printf(&info, "%s %s", pack->name, pack->version ? pack->version : "");
+	if (pack->author && *pack->author)
+		dstr_catf(&info, " — %s", pack->author);
+	if (pack->description && *pack->description)
+		dstr_catf(&info, "\n%s", pack->description);
+	obs_properties_add_text(props, "pack_info", info.array, OBS_TEXT_INFO);
+	dstr_free(&info);
+
+	if (pack->preset_count) {
+		obs_property_t *pl = obs_properties_add_list(props, S_PRESET, T("Preset"), OBS_COMBO_TYPE_LIST,
+							     OBS_COMBO_FORMAT_STRING);
+		obs_property_list_add_string(pl, "—", "");
+		for (size_t i = 0; i < pack->preset_count; i++)
+			obs_property_list_add_string(pl, pack->presets[i].name, pack->presets[i].name);
+		if (f)
+			obs_properties_add_button2(props, "apply_preset", T("ApplyPreset"), on_apply_preset, f);
+	}
+
+	/* grupos en el orden en que aparecen en el manifiesto */
+	const char *group_names[64];
+	obs_properties_t *groups[64];
+	size_t group_count = 0;
+
+	for (size_t i = 0; i < pack->param_count; i++) {
+		const struct fx_param *p = &pack->params[i];
+		const char *g = p->group ? p->group : T("Parameters");
+		obs_properties_t *sub = NULL;
+		for (size_t k = 0; k < group_count; k++)
+			if (strcmp(group_names[k], g) == 0)
+				sub = groups[k];
+		if (!sub && group_count < 64) {
+			sub = obs_properties_create();
+			struct dstr gname = {0};
+			dstr_printf(&gname, GROUP_PREFIX "%s.%zu", pack->id, group_count);
+			obs_properties_add_group(props, gname.array, g, OBS_GROUP_NORMAL, sub);
+			dstr_free(&gname);
+			group_names[group_count] = g;
+			groups[group_count] = sub;
+			group_count++;
+		}
+		if (sub)
+			add_param_prop(sub, pack, p);
+	}
+
+	fx_pack_free(pack);
+}
+
+static bool on_pack_modified(obs_properties_t *props, obs_property_t *p, obs_data_t *settings)
+{
+	UNUSED_PARAMETER(p);
+	build_pack_props(props, settings, obs_properties_get_param(props));
+	return true;
+}
+
+static void fill_pack_list(obs_property_t *list)
+{
+	obs_property_list_clear(list);
+	fx_registry_enum(add_pack_item, list);
+}
+
+static bool on_reload(obs_properties_t *props, obs_property_t *property, void *data)
+{
+	UNUSED_PARAMETER(property);
+	struct fx_filter *f = data;
+	if (!f)
+		return false;
+	fx_registry_rescan();
+	fill_pack_list(obs_properties_get(props, S_PACK));
+
+	obs_data_t *settings = obs_source_get_settings(f->context);
+	pthread_mutex_lock(&f->lock);
+	apply_settings(f, settings, true);
+	pthread_mutex_unlock(&f->lock);
+	build_pack_props(props, settings, f);
+	obs_data_release(settings);
+	return true;
+}
+
+static bool on_apply_preset(obs_properties_t *props, obs_property_t *property, void *data)
+{
+	UNUSED_PARAMETER(props);
+	UNUSED_PARAMETER(property);
+	struct fx_filter *f = data;
+	if (!f)
+		return false;
+	obs_data_t *settings = obs_source_get_settings(f->context);
+	const char *preset_name = obs_data_get_string(settings, S_PRESET);
+	obs_data_t *changes = obs_data_create();
+
+	pthread_mutex_lock(&f->lock);
+	const struct fx_preset *preset = fx_pack_find_preset(f->pack, preset_name);
+	for (obs_data_item_t *it = preset ? obs_data_first(preset->values) : NULL; it; obs_data_item_next(&it)) {
+		const struct fx_param *p = fx_pack_find_param(f->pack, obs_data_item_get_name(it));
+		if (!p)
+			continue;
+		char *key = fx_pack_key(f->pack, p->id);
+		switch (p->type) {
+		case FX_FLOAT:
+		case FX_LIST:
+			obs_data_set_double(changes, key, obs_data_item_get_double(it));
+			break;
+		case FX_INT:
+			obs_data_set_int(changes, key, (long long)llround(obs_data_item_get_double(it)));
+			break;
+		case FX_BOOL:
+			obs_data_set_bool(changes, key, obs_data_item_get_bool(it));
+			break;
+		case FX_COLOR:
+			obs_data_set_int(changes, key, obs_data_item_get_int(it));
+			break;
+		case FX_SOURCE:
+			obs_data_set_string(changes, key, obs_data_item_get_string(it));
+			break;
+		case FX_IMAGE: {
+			char *path = fx_pack_path(f->pack, obs_data_item_get_string(it));
+			obs_data_set_string(changes, key, path);
+			bfree(path);
+			break;
+		}
+		}
+		bfree(key);
+	}
+	pthread_mutex_unlock(&f->lock);
+
+	if (preset)
+		obs_source_update(f->context, changes);
+	obs_data_release(changes);
+	obs_data_release(settings);
+	return preset != NULL;
+}
+
+static obs_properties_t *fx_properties(void *data)
+{
+	struct fx_filter *f = data;
+	obs_properties_t *props = obs_properties_create();
+	obs_properties_set_param(props, f, NULL);
+
+	obs_property_t *list =
+		obs_properties_add_list(props, S_PACK, T("Pack"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+	fill_pack_list(list);
+	obs_property_set_modified_callback(list, on_pack_modified);
+
+	if (f)
+		obs_properties_add_button2(props, "reload", T("ReloadPacks"), on_reload, f);
+
+	struct dstr dir = {0};
+	dstr_printf(&dir, "%s\n%s", T("UserPacksDir"), fx_registry_user_dir());
+	obs_properties_add_text(props, "packs_dir", dir.array, OBS_TEXT_INFO);
+	dstr_free(&dir);
+
+	if (f) {
+		obs_data_t *settings = obs_source_get_settings(f->context);
+		build_pack_props(props, settings, f);
+		obs_data_release(settings);
+	}
+	return props;
+}
+
+/* ------------------------------------------------------------------------ */
+/* ciclo de vida                                                            */
+
+static const char *fx_get_name(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	return T("SchnuskyFX");
+}
+
+static void fx_defaults(obs_data_t *settings)
+{
+	obs_data_set_default_string(settings, S_PACK, DEFAULT_PACK);
+	obs_data_set_default_string(settings, S_PRESET, "");
+	char *dir = fx_registry_dir_for(DEFAULT_PACK);
+	if (dir) {
+		struct fx_pack *pack = fx_pack_load(dir, NULL);
+		fx_pack_set_defaults(pack, settings);
+		fx_pack_free(pack);
+	}
+	bfree(dir);
+}
+
+static void *fx_create(obs_data_t *settings, obs_source_t *source)
+{
+	struct fx_filter *f = bzalloc(sizeof(*f));
+	f->context = source;
+	pthread_mutex_init(&f->lock, NULL);
+	fx_update(f, settings);
+	return f;
+}
+
+static void fx_destroy(void *data)
+{
+	struct fx_filter *f = data;
+	obs_enter_graphics();
+	pthread_mutex_lock(&f->lock);
+	empty_trash(f);
+	free_runtime(f);
+	gs_texrender_destroy(f->src_tr);
+	if (f->pack)
+		free_values(f->values, f->pack->param_count);
+	pthread_mutex_unlock(&f->lock);
+	obs_leave_graphics();
+
+	fx_pack_free(f->pack);
+	bfree(f->pack_id);
+	bfree(f->pack_dir);
+	bfree(f->status);
+	pthread_mutex_destroy(&f->lock);
+	bfree(f);
+}
+
+struct obs_source_info schnusky_fx_filter = {
+	.id = "schnusky_fx_filter",
+	.type = OBS_SOURCE_TYPE_FILTER,
+	.output_flags = OBS_SOURCE_VIDEO,
+	.get_name = fx_get_name,
+	.create = fx_create,
+	.destroy = fx_destroy,
+	.update = fx_update,
+	.get_defaults = fx_defaults,
+	.get_properties = fx_properties,
+	.video_render = fx_render,
+	.video_tick = fx_tick,
+};

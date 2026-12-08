@@ -1,0 +1,167 @@
+// Schnusky Optical Bokeh — pase 2 (media resolución)
+// Desenfoque por recolección (gather) con un kernel que modela el
+// diafragma: hojas, curvatura, obstrucción de espejo, aberración esférica,
+// anillos de cebolla, cat's eye, swirl tipo Petzval y anamorfismo.
+//
+// Nota: en un gather el disco visible es el kernel reflejado 180°. Las
+// formas procedurales son simétricas; la textura se muestrea reflejada
+// para que una forma asimétrica (corazón, estrella) salga derecha.
+
+uniform float4x4 ViewProj;
+uniform texture2d image;          // rgb lineal + CoC en alfa
+uniform float2 uv_size;
+
+uniform texture2d aperture_shape;
+uniform float aperture_shape_valid;
+
+uniform float bokeh_size;
+uniform float shape_mode;
+uniform float blade_count;
+uniform float blade_curvature;
+uniform float aperture_rotation;
+uniform float anamorphic_ratio;
+uniform float swirl;
+uniform float cat_eye;
+uniform float mirror_obstruction;
+uniform float onion_rings;
+uniform float spherical_aberration;
+uniform float chromatic_aberration;
+uniform float quality;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+sampler_state shape_sampler {
+	Filter   = Linear;
+	AddressU = Border;
+	AddressV = Border;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 PSBokeh(VertData v_in) : TARGET
+{
+	float2 uv = v_in.uv;
+	float4 center = image.SampleLevel(def_sampler, uv, 0.0);
+	float c0 = center.a;
+
+	float r_max = bokeh_size * 0.01 * uv_size.y; // radio máximo en px
+	float r_loc = r_max * c0;                     // radio de este píxel
+	if (r_loc < 0.5)
+		return center;
+
+	// geometría respecto al centro óptico (para swirl y cat's eye)
+	float aspect = uv_size.x / uv_size.y;
+	float2 d = (uv - float2(0.5, 0.5)) * float2(aspect, 1.0);
+	float dl = length(d);
+	float2 dn = dl > 0.0001 ? d / dl : float2(0.0, 1.0);
+	float2 tn = float2(-dn.y, dn.x);
+	float edge = saturate(dl / (0.5 * sqrt(aspect * aspect + 1.0)));
+
+	float sq = sqrt(max(anamorphic_ratio, 0.05));
+	float rot = radians(aperture_rotation);
+	float cr = cos(rot);
+	float sr = sin(rot);
+	float nb = max(floor(blade_count + 0.5), 3.0);
+	float seg = 6.2831853 / nb;
+	float half_seg = seg * 0.5;
+	float eye = cat_eye * edge * 1.1;
+	float squash = 1.0 - saturate(swirl) * edge * 0.85;
+	float ca = chromatic_aberration * 0.12;
+	bool use_tex = shape_mode > 0.5 && aperture_shape_valid > 0.5;
+
+	int count = int(clamp(quality, 8.0, 256.0));
+	float fcount = float(count);
+
+	float3 acc = float3(0.0, 0.0, 0.0);
+	float wsum = 0.0;
+
+	for (int i = 0; i < 256; i++) {
+		if (i >= count)
+			break;
+
+		// espiral de ángulo áureo: muestreo uniforme del disco unitario
+		float fi = float(i);
+		float r = sqrt((fi + 0.5) / fcount);
+		float th = fi * 2.3999632;
+		float2 dir = float2(cos(th), sin(th));
+
+		float w = 1.0;
+		float rs = 1.0;
+
+		if (use_tex) {
+			float2 q = dir * r;
+			q = float2(q.x * cr + q.y * sr, -q.x * sr + q.y * cr);
+			float4 t = aperture_shape.SampleLevel(shape_sampler,
+			                                      -q * 0.5 + 0.5, 0.0);
+			w = dot(t.rgb, float3(0.3333, 0.3333, 0.3334)) * t.a;
+		} else {
+			// polígono de nb hojas inscrito en el círculo unitario
+			float a = th - rot;
+			float am = a - floor(a / seg) * seg - half_seg;
+			float rpoly = cos(half_seg) / cos(am);
+			rs = lerp(rpoly, 1.0, saturate(blade_curvature));
+		}
+
+		float2 p = dir * r * rs;
+
+		// obstrucción central (catadióptrico): disco -> anillo
+		w *= step(mirror_obstruction, r);
+		// aberración esférica: >0 borde brillante, <0 centro brillante
+		w *= max(0.0, 1.0 + spherical_aberration * (2.0 * r * r - 1.0));
+		// anillos de cebolla (superficies asféricas pulidas)
+		w *= 1.0 + onion_rings * 0.35 * sin(r * 38.0);
+		// cat's eye: viñeteo mecánico = intersección con otro círculo
+		w *= step(length(p + dn * eye), 1.0);
+
+		// anamórfico (conserva el área) y swirl (compresión radial)
+		p = float2(p.x / sq, p.y * sq);
+		float pr = dot(p, dn) * squash;
+		float pt = dot(p, tn);
+		p = dn * pr + tn * pt;
+
+		float2 off = p * r_loc / uv_size;
+		float dist = r * rs * r_loc;
+		float4 s = image.SampleLevel(def_sampler, uv + off, 0.0);
+
+		// una muestra solo aporta si su propio disco alcanza este píxel;
+		// min() evita que el fondo se derrame sobre el sujeto enfocado
+		float cw = saturate(min(s.a, c0) * r_max - dist + 1.0);
+
+		float3 col = s.rgb;
+		if (ca > 0.0001) {
+			col.r = image.SampleLevel(def_sampler, uv + off * (1.0 + ca), 0.0).r;
+			col.b = image.SampleLevel(def_sampler, uv + off * (1.0 - ca), 0.0).b;
+		}
+
+		float k = w * cw;
+		acc += col * k;
+		wsum += k;
+	}
+
+	float3 res = wsum > 0.0001 ? acc / wsum : center.rgb;
+	return float4(res, c0);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBokeh(v_in);
+	}
+}

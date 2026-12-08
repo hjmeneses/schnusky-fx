@@ -1,0 +1,79 @@
+// Schnusky Optical Bokeh — pase 3 (resolución completa, salida)
+// Mezcla la fuente nítida con el bokeh según el CoC y regresa a sRGB.
+
+uniform float4x4 ViewProj;
+uniform texture2d image;   // fuente original (sRGB)
+uniform texture2d bokeh;   // pase 2: rgb lineal + CoC
+uniform float2 uv_size;
+
+uniform float amount;
+uniform float focus_transition;
+uniform float vignette;
+uniform float debug_view;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float3 srgb_to_linear(float3 c)
+{
+	c = max(c, float3(0.0, 0.0, 0.0));
+	float3 lo = c / 12.92;
+	float3 hi = pow((c + 0.055) / 1.055, float3(2.4, 2.4, 2.4));
+	return lerp(hi, lo, step(c, float3(0.04045, 0.04045, 0.04045)));
+}
+
+float3 linear_to_srgb(float3 c)
+{
+	c = saturate(c);
+	float3 lo = c * 12.92;
+	float3 hi = 1.055 * pow(c, float3(0.41666, 0.41666, 0.41666)) - 0.055;
+	return lerp(hi, lo, step(c, float3(0.0031308, 0.0031308, 0.0031308)));
+}
+
+float4 PSComposite(VertData v_in) : TARGET
+{
+	float2 uv = v_in.uv;
+	float4 src = image.SampleLevel(def_sampler, uv, 0.0);
+	float4 b = bokeh.SampleLevel(def_sampler, uv, 0.0);
+	float coc = b.a;
+
+	if (debug_view > 1.5)
+		return float4(coc, coc, coc, 1.0);
+
+	float3 lin = srgb_to_linear(src.rgb);
+	float m = smoothstep(0.0, max(focus_transition, 0.001), coc) * amount;
+	if (debug_view > 0.5)
+		m = 1.0;
+
+	float3 outc = lerp(lin, b.rgb, m);
+
+	float2 d = (uv - float2(0.5, 0.5)) * float2(uv_size.x / uv_size.y, 1.0);
+	outc *= 1.0 - vignette * saturate(dot(d, d) * 1.6);
+
+	return float4(linear_to_srgb(outc), src.a);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSComposite(v_in);
+	}
+}
