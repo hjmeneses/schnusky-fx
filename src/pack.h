@@ -17,6 +17,8 @@ extern "C" {
 
 #define FX_MANIFEST_NAME "pack.json"
 #define FX_SOURCE_TEXTURE "source"
+/* la fuente a su tamaño original, aunque haya resolución de proceso */
+#define FX_SOURCE_FULL_TEXTURE "source_full"
 
 enum fx_param_type {
 	FX_FLOAT,

@@ -47,6 +47,10 @@ Copia las carpetas de tus packs aquí (el filtro muestra la ruta exacta):
 
 Luego pulsa **Recargar packs**. Si un pack del usuario tiene el mismo `id` que uno incluido, lo reemplaza.
 
+### Resolución de proceso
+
+Con una fuente muy grande, por ejemplo una imagen de 6K reducida en la escena, el efecto trabaja al tamaño completo de la fuente y puede bajar los cuadros por segundo de todo OBS. **Resolución de proceso** (Original, 2160p, 1440p, 1080p o 720p) limita el lado corto al que trabajan los pases. La fuente se reduce a mitades, promediando, y el resultado se estira de vuelta a su tamaño. En una prueba con una imagen de 6K y Optical Bokeh, OBS pasó de 18 fps con cuadros saltados a 30 fps estables con 1080p.
+
 ---
 
 ## Compilación (CI)
@@ -142,7 +146,7 @@ Cualquier texto (`name`, `label`, `group`, `tooltip`, `description`, `options[].
 **Pases:**
 
 - Cada pase dibuja a una textura llamada `output`. El **último** pase dibuja directamente en la salida del filtro, así que su `output` y `scale` se ignoran.
-- `inputs` asocia cada `uniform texture2d` con `"source"` (la fuente sin procesar) o con el `output` de un pase anterior. Si lo omites, `image` recibe el pase anterior.
+- `inputs` asocia cada `uniform texture2d` con `"source"` (la fuente sin procesar, a la resolución de proceso), `"source_full"` (la fuente a su tamaño original, para leerla con una huella propia) o con el `output` de un pase anterior. Si lo omites, `image` recibe el pase anterior.
 - `scale`: de 0.05 a 4, relativo al tamaño de la fuente.
 - `format`: `rgba16f` (el default, admite valores mayores a 1), `rgba32f`, `rgba8` o `r16f`.
 - `technique`: por defecto `Draw`.
@@ -176,7 +180,7 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 
 ## Notas de Optical Bokeh
 
-- Corre a media resolución en seis pases: **prefiltro** (linealiza, reconstruye altas luces y calcula el CoC), dos **reducciones** (1/4 y 1/8 de resolución), **bokeh** (gather con kernel de diafragma), **limpieza** (promedia el ruido del gather) y **composición** (mezcla según el CoC y regresa a sRGB).
+- Corre a media resolución en seis pases: **prefiltro** (lee la fuente a su tamaño original, reconstruye las altas luces en cada lectura y calcula el CoC), dos **reducciones** (1/4 y 1/8 de resolución), **bokeh** (gather con kernel de diafragma), **limpieza** (promedia el ruido del gather) y **composición** (mezcla según el CoC y regresa a sRGB).
 - **Sin granulado:** cada píxel gira la espiral de muestras, y cuando la separación entre muestras es mayor que un píxel, el bokeh lee de una copia reducida. Así una luz más chica que esa separación aparece en todas las muestras y no solo en algunas. La limpieza promedia lo que queda, sin tocar las zonas enfocadas.
 - **Altas luces:** el video SDR recorta en 1.0. *Ganancia* les devuelve energía; sin ella, los discos se ven grises en lugar de brillantes.
 - **Enfoque:** sin máscara, el desenfoque es uniforme. Si eliges otra fuente como máscara (blanco = nítido), por ejemplo la salida de Background Removal, el sujeto queda enfocado. Con *Mapa de profundidad* puedes usar cualquier fuente en escala de grises.
@@ -240,6 +244,10 @@ Copy your pack folders here (the filter shows the exact path):
 - Linux: `~/.config/obs-studio/plugin_config/schnusky-fx/packs/`
 
 Then press **Reload packs**. A user pack with the same `id` as a bundled one replaces it.
+
+#### Processing resolution
+
+With a very large source, for example a 6K image scaled down in the scene, the effect works at the source's full size and can drop the frame rate of all of OBS. **Processing resolution** (Original, 2160p, 1440p, 1080p or 720p) caps the short side the passes work at. The source is halved step by step, averaging, and the result is stretched back to its size. In a test with a 6K image and Optical Bokeh, OBS went from 18 fps with skipped frames to a steady 30 fps at 1080p.
 
 ### Build (CI)
 
@@ -332,7 +340,7 @@ Any text (`name`, `label`, `group`, `tooltip`, `description`, `options[].label`,
 **Passes:**
 
 - Each pass draws to a texture named by `output`. The **last** pass draws straight to the filter's output, so its `output` and `scale` are ignored.
-- `inputs` binds each `uniform texture2d` to `"source"` (the unprocessed source) or to the `output` of an earlier pass. If you leave it out, `image` gets the previous pass.
+- `inputs` binds each `uniform texture2d` to `"source"` (the unprocessed source, at processing resolution), `"source_full"` (the source at its original size, to read it with a footprint of your own) or to the `output` of an earlier pass. If you leave it out, `image` gets the previous pass.
 - `scale`: from 0.05 to 4, relative to the source size.
 - `format`: `rgba16f` (the default, allows values above 1), `rgba32f`, `rgba8` or `r16f`.
 - `technique`: `Draw` by default.
@@ -364,7 +372,7 @@ OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work 
 
 ### Optical Bokeh notes
 
-- It runs at half resolution in six passes: **prefilter** (linearizes, rebuilds highlights and computes the CoC), two **downsamples** (1/4 and 1/8 resolution), **bokeh** (gather with an aperture kernel), **cleanup** (averages the gather noise) and **composite** (blends by CoC and goes back to sRGB).
+- It runs at half resolution in six passes: **prefilter** (reads the source at its original size, rebuilds highlights on each read and computes the CoC), two **downsamples** (1/4 and 1/8 resolution), **bokeh** (gather with an aperture kernel), **cleanup** (averages the gather noise) and **composite** (blends by CoC and goes back to sRGB).
 - **No grain:** each pixel rotates the sample spiral, and when the spacing between samples is larger than a pixel, the bokeh reads from a downsampled copy. That way a light smaller than that spacing lands in every sample instead of only some. The cleanup pass averages what is left, without touching in-focus areas.
 - **Highlights:** SDR video clips at 1.0. *Gain* gives them energy back; without it the discs look gray instead of bright.
 - **Focus:** without a mask, the blur is uniform. If you pick another source as the mask (white = sharp), for example the output of Background Removal, the subject stays in focus. With *Depth map* you can use any grayscale source.

@@ -268,7 +268,7 @@ static bool parse_param(struct fx_pack *pack, struct fx_param *p, obs_data_t *d,
 
 static bool texture_name_known(const struct fx_pack *pack, size_t pass_idx, const char *name)
 {
-	if (strcmp(name, FX_SOURCE_TEXTURE) == 0)
+	if (strcmp(name, FX_SOURCE_TEXTURE) == 0 || strcmp(name, FX_SOURCE_FULL_TEXTURE) == 0)
 		return true;
 	for (size_t j = 0; j < pass_idx; j++)
 		if (strcmp(pack->passes[j].output, name) == 0)
@@ -299,8 +299,8 @@ static bool parse_pass(struct fx_pack *pack, size_t idx, obs_data_t *d, char **e
 
 	const char *out = obs_data_get_string(d, "output");
 	p->output = *out ? bstrdup(out) : fx_strdup_printf("pass%zu", idx);
-	if (strcmp(p->output, FX_SOURCE_TEXTURE) == 0) {
-		*error = fx_strdup_printf("pase %zu: 'source' es un nombre reservado", idx);
+	if (strcmp(p->output, FX_SOURCE_TEXTURE) == 0 || strcmp(p->output, FX_SOURCE_FULL_TEXTURE) == 0) {
+		*error = fx_strdup_printf("pase %zu: '%s' es un nombre reservado", idx, p->output);
 		return false;
 	}
 

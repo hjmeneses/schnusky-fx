@@ -5,6 +5,7 @@
 uniform float4x4 ViewProj;
 uniform texture2d image;
 uniform float2 image_texel;
+uniform float2 uv_size;
 
 uniform texture2d focus_source;
 uniform float focus_source_valid;
@@ -47,25 +48,39 @@ float3 srgb_to_linear(float3 c)
 float4 PSPrefilter(VertData v_in) : TARGET
 {
 	float2 uv = v_in.uv;
-	// 4 muestras bilineales a ±1 texel = caja 4×4 en resolución completa.
-	// Ensanchar la huella evita que las luces puntuales se vean
-	// "punteadas" dentro del disco (aliasing del kernel en espiral).
-	float2 o = image_texel;
-	float4 c = image.SampleLevel(def_sampler, uv + float2(-o.x, -o.y), 0.0)
-	         + image.SampleLevel(def_sampler, uv + float2( o.x, -o.y), 0.0)
-	         + image.SampleLevel(def_sampler, uv + float2(-o.x,  o.y), 0.0)
-	         + image.SampleLevel(def_sampler, uv + float2( o.x,  o.y), 0.0);
-	c *= 0.25;
-
-	float3 lin = srgb_to_linear(c.rgb);
+	// La entrada es la fuente a su tamaño original (source_full), aunque el
+	// filtro trabaje a una resolución de proceso menor. Cada píxel de este
+	// pase cubre R píxeles de la fuente; se toma una rejilla de n×n lecturas
+	// bilineales que cubre esa huella más un borde (a escala 1:2 son 4
+	// lecturas a ±1 texel, una caja de 4×4). Así las luces puntuales no se
+	// ven "punteadas" dentro del disco y ninguna se pierde al reducir.
+	float2 R = max(float2(1.0, 1.0) / (uv_size * image_texel), float2(1.0, 1.0));
+	int n = int(clamp(ceil(max(R.x, R.y) * 0.5) + 1.0, 2.0, 8.0));
+	float fn = float(n);
+	float2 stp = max(R, float2(2.0, 2.0)) / (fn - 1.0) * image_texel;
 
 	// El video SDR recorta las luces en 1.0; aquí se les devuelve energía
-	// para que formen discos brillantes en lugar de una mancha gris.
-	float luma = dot(lin, float3(0.2126, 0.7152, 0.0722));
-	float boost = smoothstep(highlight_threshold,
-	                         highlight_threshold + max(highlight_knee, 0.001),
-	                         luma);
-	lin *= 1.0 + highlight_gain * boost * boost;
+	// para que formen discos brillantes en lugar de una mancha gris. Se
+	// aplica a cada lectura antes de promediar: si se promediara primero,
+	// una luz chica mezclada con el fondo ya no pasaría el umbral y saldría
+	// tenue a resoluciones de proceso bajas.
+	float3 lin = float3(0.0, 0.0, 0.0);
+	for (int j = 0; j < 8; j++) {
+		if (j >= n)
+			break;
+		for (int i = 0; i < 8; i++) {
+			if (i >= n)
+				break;
+			float2 off = (float2(float(i), float(j)) - (fn - 1.0) * 0.5) * stp;
+			float3 t = srgb_to_linear(image.SampleLevel(def_sampler, uv + off, 0.0).rgb);
+			float luma = dot(t, float3(0.2126, 0.7152, 0.0722));
+			float boost = smoothstep(highlight_threshold,
+			                         highlight_threshold + max(highlight_knee, 0.001),
+			                         luma);
+			lin += t * (1.0 + highlight_gain * boost * boost);
+		}
+	}
+	lin /= fn * fn;
 
 	// CoC: 0 = nítido, 1 = desenfoque máximo
 	float coc = 1.0;

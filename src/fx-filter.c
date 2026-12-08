@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * Flujo por cuadro:
- *   1. La fuente de destino se renderiza a una textura ("source").
+ *   1. La fuente de destino se renderiza a una textura ("source_full"); con
+ *      resolución de proceso se reduce a mitades y esa copia es "source".
  *   2. Las texturas de parámetros (otras fuentes, imágenes) se preparan.
  *   3. Cada pase del pack dibuja a su propia textura (con su escala y
  *      formato); el último pase dibuja directamente en la salida.
@@ -31,6 +32,7 @@
 
 #define S_PACK "pack"
 #define S_PRESET "preset"
+#define S_MAX_RES "max_resolution"
 #define DEFAULT_PACK "optical-bokeh"
 #define GROUP_PREFIX "grp."
 #define HOT_RELOAD_INTERVAL 0.75f
@@ -75,7 +77,11 @@ struct fx_filter {
 	gs_texrender_t **pass_tr;
 	size_t runtime_passes;
 	gs_texrender_t *src_tr;
+	gs_texrender_t *out_tr;     /* salida reducida, con resolución de proceso */
+	gs_texrender_t *down_tr[8]; /* cadena de reducciones de la fuente */
+	gs_texture_t *full_tex;     /* fuente a tamaño original, solo durante fx_render */
 	struct fx_trash *trash;
+	int max_res; /* lado corto máximo de proceso; 0 = original */
 
 	float elapsed;
 	float check_timer;
@@ -191,6 +197,7 @@ static void read_values(struct fx_filter *f, obs_data_t *settings)
 static void apply_settings(struct fx_filter *f, obs_data_t *settings, bool force_reload)
 {
 	const char *pack_id = obs_data_get_string(settings, S_PACK);
+	f->max_res = (int)obs_data_get_int(settings, S_MAX_RES);
 	bool changed = force_reload || !f->pack_id || strcmp(f->pack_id, pack_id) != 0;
 
 	if (changed) {
@@ -409,6 +416,38 @@ static gs_texture_t *render_target(struct fx_filter *f, obs_source_t *target, ob
 	return render_into(f->src_tr, target, w, h, target == parent && !custom && !async);
 }
 
+/* Reduce tex (w x h) a pw x ph a mitades: cada paso bilineal a la mitad promedia
+ * 2x2 exactos, así una luz pequeña no se pierde como en un salto de 3x. */
+static gs_texture_t *downscale(struct fx_filter *f, gs_texture_t *tex, uint32_t w, uint32_t h, uint32_t pw, uint32_t ph)
+{
+	gs_effect_t *def = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+	gs_eparam_t *img = gs_effect_get_param_by_name(def, "image");
+	uint32_t cw = w, ch = h;
+	for (size_t k = 0; k < 8 && tex && (cw != pw || ch != ph); k++) {
+		uint32_t nw = cw / 2 >= pw ? cw / 2 : pw;
+		uint32_t nh = ch / 2 >= ph ? ch / 2 : ph;
+		if (!f->down_tr[k])
+			f->down_tr[k] = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+		gs_texrender_reset(f->down_tr[k]);
+		gs_blend_state_push();
+		gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+		gs_texture_t *next = NULL;
+		if (gs_texrender_begin(f->down_tr[k], nw, nh)) {
+			gs_ortho(0.0f, (float)nw, 0.0f, (float)nh, -100.0f, 100.0f);
+			gs_effect_set_texture(img, tex);
+			while (gs_effect_loop(def, "Draw"))
+				gs_draw_sprite(tex, 0, nw, nh);
+			gs_texrender_end(f->down_tr[k]);
+			next = gs_texrender_get_texture(f->down_tr[k]);
+		}
+		gs_blend_state_pop();
+		tex = next;
+		cw = nw;
+		ch = nh;
+	}
+	return tex;
+}
+
 static void prepare_param_textures(struct fx_filter *f, obs_source_t *parent)
 {
 	struct fx_pack *pack = f->pack;
@@ -472,6 +511,8 @@ static gs_texture_t *lookup_texture(struct fx_filter *f, size_t pass_idx, const 
 {
 	if (strcmp(name, FX_SOURCE_TEXTURE) == 0)
 		return src_tex;
+	if (strcmp(name, FX_SOURCE_FULL_TEXTURE) == 0)
+		return f->full_tex;
 	for (size_t j = pass_idx; j-- > 0;)
 		if (strcmp(f->pack->passes[j].output, name) == 0)
 			return outs[j];
@@ -518,6 +559,18 @@ static void fx_render(void *data, gs_effect_t *unused)
 		return;
 	}
 
+	/* Resolución de proceso: con una fuente enorme (una imagen de 6K escalada
+	 * en la escena) todos los pases trabajan a un lado corto de max_res, y la
+	 * salida se estira al final al tamaño de la fuente. */
+	uint32_t pw = w, ph = h;
+	uint32_t short_side = w < h ? w : h;
+	bool reduced = f->max_res > 0 && short_side > (uint32_t)f->max_res;
+	if (reduced) {
+		float k = (float)f->max_res / (float)short_side;
+		pw = (uint32_t)fmaxf(1.0f, roundf((float)w * k));
+		ph = (uint32_t)fmaxf(1.0f, roundf((float)h * k));
+	}
+
 	gs_texture_t *src_tex = render_target(f, target, parent, w, h);
 	if (!src_tex) {
 		pthread_mutex_unlock(&f->lock);
@@ -536,21 +589,37 @@ static void fx_render(void *data, gs_effect_t *unused)
 	const bool prev_srgb = gs_framebuffer_srgb_enabled();
 	gs_enable_framebuffer_srgb(false);
 
+	f->full_tex = src_tex;
+	if (reduced) {
+		src_tex = downscale(f, src_tex, w, h, pw, ph);
+		if (!src_tex) {
+			f->full_tex = NULL;
+			gs_enable_framebuffer_srgb(prev_srgb);
+			pthread_mutex_unlock(&f->lock);
+			obs_source_skip_video_filter(f->context);
+			return;
+		}
+	}
+
 	for (size_t i = 0; i < n; i++) {
 		const struct fx_pass *pass = &pack->passes[i];
 		gs_effect_t *e = f->effects[i];
 		bool last = i + 1 == n;
 
-		if (last) {
+		if (last && !reduced) {
 			/* el último pase dibuja directo en la salida del filtro */
 			setup_pass(f, i, e, w, h, w, h, src_tex, outs);
 			draw_pass(e, pass->technique, w, h);
 			break;
 		}
 
-		uint32_t ow = (uint32_t)fmaxf(1.0f, roundf(w * pass->scale));
-		uint32_t oh = (uint32_t)fmaxf(1.0f, roundf(h * pass->scale));
-		gs_texrender_t *tr = f->pass_tr[i];
+		/* reducido: el último pase va a out_tr a pw x ph y se estira abajo */
+		float scale = last ? 1.0f : pass->scale;
+		uint32_t ow = (uint32_t)fmaxf(1.0f, roundf(pw * scale));
+		uint32_t oh = (uint32_t)fmaxf(1.0f, roundf(ph * scale));
+		if (last && !f->out_tr)
+			f->out_tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+		gs_texrender_t *tr = last ? f->out_tr : f->pass_tr[i];
 		gs_texrender_reset(tr);
 		gs_blend_state_push();
 		gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
@@ -559,7 +628,7 @@ static void fx_render(void *data, gs_effect_t *unused)
 			vec4_zero(&clear);
 			gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
 			gs_ortho(0.0f, (float)ow, 0.0f, (float)oh, -100.0f, 100.0f);
-			setup_pass(f, i, e, ow, oh, w, h, src_tex, outs);
+			setup_pass(f, i, e, ow, oh, pw, ph, src_tex, outs);
 			draw_pass(e, pass->technique, ow, oh);
 			gs_texrender_end(tr);
 			outs[i] = gs_texrender_get_texture(tr);
@@ -567,6 +636,14 @@ static void fx_render(void *data, gs_effect_t *unused)
 		gs_blend_state_pop();
 	}
 
+	if (reduced && n > 0 && outs[n - 1]) {
+		gs_effect_t *def = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+		gs_effect_set_texture(gs_effect_get_param_by_name(def, "image"), outs[n - 1]);
+		while (gs_effect_loop(def, "Draw"))
+			gs_draw_sprite(outs[n - 1], 0, w, h);
+	}
+
+	f->full_tex = NULL;
 	gs_enable_framebuffer_srgb(prev_srgb);
 	pthread_mutex_unlock(&f->lock);
 }
@@ -854,6 +931,15 @@ static obs_properties_t *fx_properties(void *data)
 	fill_pack_list(list);
 	obs_property_set_modified_callback(list, on_pack_modified);
 
+	obs_property_t *res = obs_properties_add_list(props, S_MAX_RES, T("MaxResolution"), OBS_COMBO_TYPE_LIST,
+						      OBS_COMBO_FORMAT_INT);
+	obs_property_list_add_int(res, T("MaxResolution.Original"), 0);
+	obs_property_list_add_int(res, "2160p", 2160);
+	obs_property_list_add_int(res, "1440p", 1440);
+	obs_property_list_add_int(res, "1080p", 1080);
+	obs_property_list_add_int(res, "720p", 720);
+	obs_property_set_long_description(res, T("MaxResolution.Description"));
+
 	if (f)
 		obs_properties_add_button2(props, "reload", T("ReloadPacks"), on_reload, f);
 
@@ -883,6 +969,7 @@ static void fx_defaults(obs_data_t *settings)
 {
 	obs_data_set_default_string(settings, S_PACK, DEFAULT_PACK);
 	obs_data_set_default_string(settings, S_PRESET, "");
+	obs_data_set_default_int(settings, S_MAX_RES, 0);
 	char *dir = fx_registry_dir_for(DEFAULT_PACK);
 	if (dir) {
 		struct fx_pack *pack = fx_pack_load(dir, NULL);
@@ -909,6 +996,9 @@ static void fx_destroy(void *data)
 	empty_trash(f);
 	free_runtime(f);
 	gs_texrender_destroy(f->src_tr);
+	gs_texrender_destroy(f->out_tr);
+	for (size_t k = 0; k < 8; k++)
+		gs_texrender_destroy(f->down_tr[k]);
 	if (f->pack)
 		free_values(f->values, f->pack->param_count);
 	pthread_mutex_unlock(&f->lock);

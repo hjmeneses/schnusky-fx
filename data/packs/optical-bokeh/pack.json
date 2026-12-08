@@ -115,7 +115,7 @@
 
   "passes": [
     { "effect": "prefilter.effect", "output": "pre", "scale": 0.5, "format": "rgba16f",
-      "inputs": { "image": "source" } },
+      "inputs": { "image": "source_full" } },
     { "effect": "downsample.effect", "output": "pre_soft", "scale": 0.25, "format": "rgba16f",
       "inputs": { "image": "pre" } },
     { "effect": "downsample.effect", "output": "pre_softer", "scale": 0.125, "format": "rgba16f",
