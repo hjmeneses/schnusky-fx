@@ -1,0 +1,43 @@
+// Schnusky Optical Bokeh — pases 2 y 3 (1/4 y 1/8 de resolución)
+// Copia su entrada a la mitad de tamaño: cada texel promedia 2x2 (una
+// sola lectura bilineal en el centro). El pack lo usa dos veces: 1/4 y
+// 1/8 de resolución. El bokeh lee de ahí cuando la separación entre sus
+// muestras pasa de 1.5 o 3.5 px, para que una luz más chica que esa
+// separación caiga en todas las muestras y no solo en algunas (eso es lo
+// que se veía granulado).
+
+uniform float4x4 ViewProj;
+uniform texture2d image;          // prefiltro: rgb lineal + CoC
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 PSDownsample(VertData v_in) : TARGET
+{
+	return image.SampleLevel(def_sampler, v_in.uv, 0.0);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSDownsample(v_in);
+	}
+}

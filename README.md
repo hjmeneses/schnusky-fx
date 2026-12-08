@@ -176,11 +176,12 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 
 ## Notas de Optical Bokeh
 
-- Corre a media resolución en tres pases: **prefiltro** (linealiza, reconstruye altas luces y calcula el CoC), **bokeh** (gather con kernel de diafragma) y **composición** (mezcla según el CoC y regresa a sRGB).
+- Corre a media resolución en seis pases: **prefiltro** (linealiza, reconstruye altas luces y calcula el CoC), dos **reducciones** (1/4 y 1/8 de resolución), **bokeh** (gather con kernel de diafragma), **limpieza** (promedia el ruido del gather) y **composición** (mezcla según el CoC y regresa a sRGB).
+- **Sin granulado:** cada píxel gira la espiral de muestras, y cuando la separación entre muestras es mayor que un píxel, el bokeh lee de una copia reducida. Así una luz más chica que esa separación aparece en todas las muestras y no solo en algunas. La limpieza promedia lo que queda, sin tocar las zonas enfocadas.
 - **Altas luces:** el video SDR recorta en 1.0. *Ganancia* les devuelve energía; sin ella, los discos se ven grises en lugar de brillantes.
 - **Enfoque:** sin máscara, el desenfoque es uniforme. Si eliges otra fuente como máscara (blanco = nítido), por ejemplo la salida de Background Removal, el sujeto queda enfocado. Con *Mapa de profundidad* puedes usar cualquier fuente en escala de grises.
 - **Aperturas PNG:** imagen cuadrada, blanco = luz que pasa. Para generar más, usa `scripts/make_apertures.py`.
-- **Costo:** el pase de bokeh hace `calidad` lecturas por píxel a media resolución, el triple si hay aberración cromática. Si tu GPU sufre, empieza con 64.
+- **Costo:** el pase de bokeh hace `calidad` lecturas por píxel a media resolución, el triple si hay aberración cromática; la limpieza agrega 25 lecturas. Si tu GPU sufre, empieza con 64.
 
 ## Limitaciones conocidas
 
@@ -363,11 +364,12 @@ OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work 
 
 ### Optical Bokeh notes
 
-- It runs at half resolution in three passes: **prefilter** (linearizes, rebuilds highlights and computes the CoC), **bokeh** (gather with an aperture kernel) and **composite** (blends by CoC and goes back to sRGB).
+- It runs at half resolution in six passes: **prefilter** (linearizes, rebuilds highlights and computes the CoC), two **downsamples** (1/4 and 1/8 resolution), **bokeh** (gather with an aperture kernel), **cleanup** (averages the gather noise) and **composite** (blends by CoC and goes back to sRGB).
+- **No grain:** each pixel rotates the sample spiral, and when the spacing between samples is larger than a pixel, the bokeh reads from a downsampled copy. That way a light smaller than that spacing lands in every sample instead of only some. The cleanup pass averages what is left, without touching in-focus areas.
 - **Highlights:** SDR video clips at 1.0. *Gain* gives them energy back; without it the discs look gray instead of bright.
 - **Focus:** without a mask, the blur is uniform. If you pick another source as the mask (white = sharp), for example the output of Background Removal, the subject stays in focus. With *Depth map* you can use any grayscale source.
 - **PNG apertures:** a square image, white = light passes. To make more, use `scripts/make_apertures.py`.
-- **Cost:** the bokeh pass reads `quality` samples per pixel at half resolution, three times that with chromatic aberration. If your GPU struggles, start at 64.
+- **Cost:** the bokeh pass reads `quality` samples per pixel at half resolution, three times that with chromatic aberration; the cleanup adds 25 reads. If your GPU struggles, start at 64.
 
 ### Known limitations
 

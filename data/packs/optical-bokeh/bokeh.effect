@@ -1,4 +1,4 @@
-// Schnusky Optical Bokeh — pase 2 (media resolución)
+// Schnusky Optical Bokeh — pase 4 (media resolución)
 // Desenfoque por recolección (gather) con un kernel que modela el
 // diafragma: hojas, curvatura, obstrucción de espejo, aberración esférica,
 // anillos de cebolla, cat's eye, swirl tipo Petzval y anamorfismo.
@@ -8,7 +8,11 @@
 // para que una forma asimétrica (corazón, estrella) salga derecha.
 
 uniform float4x4 ViewProj;
-uniform texture2d image;          // rgb lineal + CoC en alfa
+uniform texture2d image;          // rgb lineal + CoC
+uniform texture2d soft;           // lo mismo a la mitad de tamaño (downsample)
+uniform float soft_valid;
+uniform texture2d softer;         // y a un cuarto (downsample otra vez)
+uniform float softer_valid; en alfa
 uniform float2 uv_size;
 
 uniform texture2d aperture_shape;
@@ -87,6 +91,23 @@ float4 PSBokeh(VertData v_in) : TARGET
 	int count = int(clamp(quality, 8.0, 256.0));
 	float fcount = float(count);
 
+	// Cada píxel gira la espiral y desplaza sus radios con ruido de
+	// gradiente intercalado. Con la misma espiral en todos los píxeles,
+	// una luz pequeña solo la tocan las muestras que caen encima y el
+	// disco dibuja la rejilla de la espiral (granulado); con el giro
+	// queda ruido fino que el pase denoise promedia.
+	float2 px = floor(uv * uv_size);
+	float jit_a = frac(52.9829189 * frac(dot(px, float2(0.06711056, 0.00583715))));
+	float jit_r = frac(52.9829189 * frac(dot(px + float2(37.0, 17.0), float2(0.06711056, 0.00583715))));
+	float spin = jit_a * 6.2831853;
+
+	// separación media entre muestras dentro del disco, en px de este pase
+	float spacing = r_loc * sqrt(3.14159265 / fcount);
+	// la lectura debe cubrir esa separación: 1/4 de resolución sobre 1.5 px,
+	// 1/8 sobre 3.5 px
+	bool use_softer = softer_valid > 0.5 && spacing > 3.5;
+	bool use_soft = !use_softer && soft_valid > 0.5 && spacing > 1.5;
+
 	float3 acc = float3(0.0, 0.0, 0.0);
 	float wsum = 0.0;
 
@@ -96,8 +117,8 @@ float4 PSBokeh(VertData v_in) : TARGET
 
 		// espiral de ángulo áureo: muestreo uniforme del disco unitario
 		float fi = float(i);
-		float r = sqrt((fi + 0.5) / fcount);
-		float th = fi * 2.3999632;
+		float r = sqrt((fi + jit_r) / fcount);
+		float th = fi * 2.3999632 + spin;
 		float2 dir = float2(cos(th), sin(th));
 
 		float w = 1.0;
@@ -136,7 +157,13 @@ float4 PSBokeh(VertData v_in) : TARGET
 
 		float2 off = p * r_loc / uv_size;
 		float dist = r * rs * r_loc;
-		float4 s = image.SampleLevel(def_sampler, uv + off, 0.0);
+		float4 s;
+		if (use_softer)
+			s = softer.SampleLevel(def_sampler, uv + off, 0.0);
+		else if (use_soft)
+			s = soft.SampleLevel(def_sampler, uv + off, 0.0);
+		else
+			s = image.SampleLevel(def_sampler, uv + off, 0.0);
 
 		// una muestra solo aporta si su propio disco alcanza este píxel;
 		// min() evita que el fondo se derrame sobre el sujeto enfocado
@@ -144,8 +171,16 @@ float4 PSBokeh(VertData v_in) : TARGET
 
 		float3 col = s.rgb;
 		if (ca > 0.0001) {
-			col.r = image.SampleLevel(def_sampler, uv + off * (1.0 + ca), 0.0).r;
-			col.b = image.SampleLevel(def_sampler, uv + off * (1.0 - ca), 0.0).b;
+			if (use_softer) {
+				col.r = softer.SampleLevel(def_sampler, uv + off * (1.0 + ca), 0.0).r;
+				col.b = softer.SampleLevel(def_sampler, uv + off * (1.0 - ca), 0.0).b;
+			} else if (use_soft) {
+				col.r = soft.SampleLevel(def_sampler, uv + off * (1.0 + ca), 0.0).r;
+				col.b = soft.SampleLevel(def_sampler, uv + off * (1.0 - ca), 0.0).b;
+			} else {
+				col.r = image.SampleLevel(def_sampler, uv + off * (1.0 + ca), 0.0).r;
+				col.b = image.SampleLevel(def_sampler, uv + off * (1.0 - ca), 0.0).b;
+			}
 		}
 
 		float k = w * cw;

@@ -1,4 +1,4 @@
-// Schnusky Optical Bokeh — pase 3 (resolución completa, salida)
+// Schnusky Optical Bokeh — pase 6 (resolución completa, salida)
 // Mezcla la fuente nítida con el bokeh según el CoC y regresa a sRGB.
 
 uniform float4x4 ViewProj;

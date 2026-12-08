@@ -1,0 +1,75 @@
+// Schnusky Optical Bokeh — pase 5 (media resolución)
+// Limpia el ruido del gather: promedia cada píxel desenfocado con sus
+// vecinos en un radio proporcional a la separación entre muestras del
+// kernel (radio del disco · sqrt(pi / muestras)). Las zonas enfocadas
+// no se tocan, y un vecino enfocado no se mezcla con el bokeh.
+
+uniform float4x4 ViewProj;
+uniform texture2d image;          // pase 2: rgb lineal + CoC
+uniform float2 uv_size;
+
+uniform float bokeh_size;
+uniform float quality;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 PSDenoise(VertData v_in) : TARGET
+{
+	float2 uv = v_in.uv;
+	float4 center = image.SampleLevel(def_sampler, uv, 0.0);
+	float c0 = center.a;
+
+	float r_max = bokeh_size * 0.01 * uv_size.y;
+	float r_loc = r_max * c0;
+	float spacing = r_loc * sqrt(3.14159265 / clamp(quality, 8.0, 256.0));
+	if (r_loc < 0.5 || spacing < 0.35)
+		return center;
+
+	// 5x5 con pesos gaussianos; el paso cubre ~1.1 de la separación a
+	// cada lado, y el muestreo bilineal rellena entre taps.
+	float stp = min(spacing * 0.55, 8.0);
+	float2 texel = float2(1.0, 1.0) / uv_size;
+
+	float3 acc = float3(0.0, 0.0, 0.0);
+	float wsum = 0.0;
+	for (int j = -2; j <= 2; j++) {
+		for (int i = -2; i <= 2; i++) {
+			float2 o = float2(float(i), float(j));
+			float4 s = image.SampleLevel(def_sampler, uv + o * stp * texel, 0.0);
+			float g = exp(-0.5 * dot(o, o) / 1.44);
+			// solo vecinos desenfocados, y con CoC parecido al centro
+			float k = g * saturate(s.a * r_max - 0.5) * saturate(1.0 - abs(s.a - c0) * r_max / max(spacing * 2.0, 1.0));
+			acc += s.rgb * k;
+			wsum += k;
+		}
+	}
+
+	float3 res = wsum > 0.0001 ? acc / wsum : center.rgb;
+	return float4(res, c0);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSDenoise(v_in);
+	}
+}
