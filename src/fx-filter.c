@@ -46,7 +46,7 @@ struct fx_value {
 	obs_weak_source_t *weak;
 	char *weak_name;
 	gs_texrender_t *tr;
-	gs_image_file_t image;
+	gs_image_file_ex_t image;
 	char *image_path;
 	gs_texture_t *tex;
 };
@@ -92,7 +92,7 @@ static void free_value_runtime(struct fx_value *v)
 	v->weak_name = NULL;
 	gs_texrender_destroy(v->tr);
 	v->tr = NULL;
-	gs_image_file_free(&v->image);
+	gs_image_file_ex_free(&v->image);
 	memset(&v->image, 0, sizeof(v->image));
 	bfree(v->image_path);
 	v->image_path = NULL;
@@ -449,13 +449,13 @@ static void prepare_param_textures(struct fx_filter *f, obs_source_t *parent)
 		} else if (p->type == FX_IMAGE) {
 			char *path = fx_pack_path(pack, v->str ? v->str : "");
 			if (!v->image_path || strcmp(v->image_path, path) != 0) {
-				gs_image_file_free(&v->image);
+				gs_image_file_ex_free(&v->image);
 				memset(&v->image, 0, sizeof(v->image));
 				bfree(v->image_path);
 				v->image_path = bstrdup(path);
 				if (*path) {
-					gs_image_file_init(&v->image, path);
-					gs_image_file_init_texture(&v->image);
+					gs_image_file_ex_init(&v->image, path, GS_IMAGE_ALPHA_PREMULTIPLY);
+					gs_image_file_ex_init_texture(&v->image);
 					if (!v->image.loaded)
 						blog(LOG_WARNING, "[schnusky-fx] no se pudo cargar la imagen %s", path);
 				}

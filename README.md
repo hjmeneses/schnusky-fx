@@ -2,6 +2,8 @@
 
 **SchnuskySoft — Independent Software Lab**
 
+*English below.*
+
 Plugin nativo para OBS Studio que ejecuta efectos multipase empaquetados como *packs*. Un pack es una carpeta con un `pack.json` y sus `.effect`; el plugin genera la interfaz, encadena los pases y **recarga en caliente** al guardar cambios. Agregar un efecto nuevo no requiere recompilar.
 
 Incluye dos packs:
@@ -9,9 +11,15 @@ Incluye dos packs:
 - **Schnusky Optical Bokeh**: simulador de lente con diafragma de N hojas, curvatura, swirl tipo Petzval, cat's eye, anamórfico, espejo catadióptrico, aberración esférica, anillos de cebolla, aberración cromática y aperturas PNG. Trae 8 presets.
 - **Halación de película**: pack de ejemplo corto, para usarlo como plantilla.
 
+<img src="docs/obs-capture.png" alt="Captura de OBS: a la izquierda, puntos de luz convertidos en discos de bokeh de 9 hojas; a la derecha, halación roja alrededor de las luces y del texto" width="900">
+
+*Captura de OBS Studio 33: Optical Bokeh con los valores por defecto (izquierda) y Halación de película (derecha).*
+
 ![Presets de Optical Bokeh](docs/preview.png)
 
-*La vista previa sale de `scripts/simulate_bokeh.py`, una réplica en NumPy de los shaders. No es una captura de OBS.*
+*Esta segunda imagen sale de `scripts/simulate_bokeh.py`, una réplica en NumPy de los shaders. No es una captura de OBS.*
+
+**Estado:** versión 0.1.0, compilada para OBS 33 y probada en Windows. Los paquetes de macOS y Ubuntu salen del mismo código, sin pruebas en esas plataformas.
 
 ---
 
@@ -23,7 +31,7 @@ Descarga el paquete de tu sistema desde **Actions** (artefactos de cada build) o
 |---|---|---|
 | Windows | `schnusky-fx-<versión>-windows-x64.zip` | Descomprime en `C:\ProgramData\obs-studio\plugins\`. Debe quedar `…\plugins\schnusky-fx\bin\64bit\schnusky-fx.dll` junto a `…\plugins\schnusky-fx\data\` |
 | macOS | `.pkg` o `.tar.xz` universal | El `.pkg` lo instala solo |
-| Ubuntu 24.04 | `.deb` o `.tar.xz` | `sudo apt install ./schnusky-fx-*.deb` |
+| Ubuntu 26.04 | `.deb` o `.tar.xz` | `sudo apt install ./schnusky-fx-*.deb` |
 
 En Windows, `C:\ProgramData\obs-studio\plugins` normalmente no requiere permisos de administrador.
 
@@ -47,9 +55,9 @@ El proyecto está basado en [obs-plugintemplate](https://github.com/obsproject/o
 
 | Evento | Resultado |
 |---|---|
-| Push a `main` | Revisión de formato y build empaquetado para Windows x64, macOS universal y Ubuntu 24.04. Los paquetes quedan como artefactos del run. |
+| Push a `main` | Revisión de formato y build empaquetado para Windows x64, macOS universal y Ubuntu 26.04. Los paquetes quedan como artefactos del run. |
 | Pull request | Build sin empaquetar, para comprobar que compila. |
-| Tag `X.Y.Z` (o `X.Y.Z-beta1`, `-rc1`) | Build `Release` y un **release en borrador** con los paquetes adjuntos. |
+| Tag `X.Y.Z` (o `X.Y.Z-beta1`, `-rc1`) | Build `Release` y un **release publicado** con los paquetes adjuntos, la lista de cambios y las sumas de verificación. |
 | Actions → *Dispatch* → `build` | Build manual. |
 
 Para publicar una versión, sube el número en `buildspec.json` (`"version"`) y haz el tag:
@@ -180,6 +188,200 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 - La profundidad depende de la máscara que le des; el plugin no estima profundidad.
 - Los pases están limitados a 32 por pack.
 
+## Transparencia y uso de IA
+
+Siguiendo las [directrices de recursos de OBS](https://obsproject.com/forum/resources/) y la [política de IA de OBS Studio](https://github.com/obsproject/obs-studio/blob/master/CONTRIBUTING.md#aimachine-learning-policy):
+
+- **Asistencia de IA:** Este plugin se desarrolló con apoyo de asistentes de programación de IA para el motor de packs en C, los shaders de los packs, los scripts de simulación, el CI multiplataforma y la documentación, bajo dirección, revisión y pruebas del autor.
+- **Verificación y pruebas:** Compilado en CI para Windows, macOS y Ubuntu, y probado en vivo en OBS Studio 33 en Windows (los dos packs, apertura de hojas y apertura PNG). Los paquetes de macOS y Linux salen del mismo código sin pruebas en hardware.
+
 ## Licencia
 
 GPL-2.0-or-later, igual que libobs.
+
+---
+
+## English
+
+A native OBS Studio plugin that runs multi-pass effects packaged as *packs*. A pack is a folder with a `pack.json` and its `.effect` files; the plugin builds the UI, chains the passes and **hot-reloads** when you save changes. Adding a new effect does not require recompiling.
+
+It ships with two packs:
+
+- **Schnusky Optical Bokeh**: a lens simulator with an N-blade aperture, blade curvature, Petzval-style swirl, cat's eye, anamorphic squeeze, catadioptric mirror, spherical aberration, onion rings, chromatic aberration and PNG apertures. It includes 8 presets.
+- **Film halation**: a short example pack, meant to be used as a template.
+
+<img src="docs/obs-capture.png" alt="OBS capture: on the left, points of light turned into 9-blade bokeh discs; on the right, red halation around the lights and the text" width="900">
+
+*Captured in OBS Studio 33: Optical Bokeh with default values (left) and Film halation (right). The preset image above comes from `scripts/simulate_bokeh.py`, a NumPy replica of the shaders, not from OBS.*
+
+**Status:** version 0.1.0, built for OBS 33 and tested on Windows. The macOS and Ubuntu packages are built from the same code and untested on those platforms.
+
+### Install
+
+Download the package for your system from **Releases**, or from **Actions** (artifacts of each build).
+
+| OS | Package | Where it goes |
+|---|---|---|
+| Windows | `schnusky-fx-<version>-windows-x64.zip` | Unzip into `C:\ProgramData\obs-studio\plugins\`. You should end up with `…\plugins\schnusky-fx\bin\64bit\schnusky-fx.dll` next to `…\plugins\schnusky-fx\data\` |
+| macOS | `.pkg` or universal `.tar.xz` | The `.pkg` installs itself |
+| Ubuntu 26.04 | `.deb` or `.tar.xz` | `sudo apt install ./schnusky-fx-*.deb` |
+
+On Windows, `C:\ProgramData\obs-studio\plugins` usually does not need administrator rights.
+
+Then, in OBS: **Filters → + → Schnusky FX** on any source.
+
+#### User packs
+
+Copy your pack folders here (the filter shows the exact path):
+
+- Windows: `%APPDATA%\obs-studio\plugin_config\schnusky-fx\packs\`
+- macOS: `~/Library/Application Support/obs-studio/plugin_config/schnusky-fx/packs/`
+- Linux: `~/.config/obs-studio/plugin_config/schnusky-fx/packs/`
+
+Then press **Reload packs**. A user pack with the same `id` as a bundled one replaces it.
+
+### Build (CI)
+
+The project is based on [obs-plugintemplate](https://github.com/obsproject/obs-plugintemplate). GitHub Actions builds the binaries, so you do not need a toolchain on your machine.
+
+| Event | Result |
+|---|---|
+| Push to `main` | Format check and packaged build for Windows x64, universal macOS and Ubuntu 26.04. The packages are kept as run artifacts. |
+| Pull request | Unpackaged build, to check that it compiles. |
+| Tag `X.Y.Z` (or `X.Y.Z-beta1`, `-rc1`) | `Release` build and a **published release** with the packages, the change list and checksums attached. |
+| Actions → *Dispatch* → `build` | Manual build. |
+
+To publish a version, bump the number in `buildspec.json` (`"version"`) and tag it:
+
+```bash
+git tag 0.1.0 && git push origin 0.1.0
+```
+
+The build uses *warnings as errors*. Before pushing, format with **clang-format 19** (`build-aux/run-clang-format`) and **gersemi** (`build-aux/run-gersemi`), or the *Check Formatting* job fails.
+
+#### Local build (optional)
+
+```bash
+# Ubuntu (apt install libobs-dev cmake ninja-build build-essential)
+cmake --preset ubuntu-x86_64 -DBUILD_PACK_LINT=ON
+cmake --build --preset ubuntu-x86_64
+
+# Windows (Visual Studio 2022): downloads the OBS dependencies by itself
+cmake --preset windows-x64
+cmake --build --preset windows-x64 --config RelWithDebInfo
+```
+
+`-DBUILD_PACK_LINT=ON` builds `fx-pack-lint`, which validates a pack without opening OBS:
+
+```bash
+./build_x86_64/fx-pack-lint data/packs/optical-bokeh
+```
+
+### Pack format
+
+```
+my-effect/
+├── pack.json
+├── pass1.effect
+├── pass2.effect
+└── textures/…        (optional)
+```
+
+#### `pack.json`
+
+```jsonc
+{
+  "id": "my-effect",                       // unique; used in the settings keys
+  "name": { "es-MX": "Mi efecto", "en-US": "My effect" },  // or a plain string
+  "version": "1.0.0",
+  "author": "Me",
+  "description": "…",
+
+  "params": [
+    { "id": "radius", "type": "float", "min": 0, "max": 10, "step": 0.1, "default": 2,
+      "label": "Radius", "group": "Shape", "tooltip": "…", "suffix": " px" }
+  ],
+
+  "passes": [
+    { "effect": "pass1.effect", "output": "blur", "scale": 0.5, "format": "rgba16f",
+      "inputs": { "image": "source" } },
+    { "effect": "pass2.effect", "inputs": { "image": "source", "blur": "blur" } }
+  ],
+
+  "presets": [
+    { "name": "Soft", "values": { "radius": 1.5 } }
+  ]
+}
+```
+
+**Parameter types** (the `id` is the name of the `uniform` in the `.effect`):
+
+| type | UI in OBS | uniform |
+|---|---|---|
+| `float` | slider | `float` |
+| `int` | integer slider | `float` or `int` (the engine detects which) |
+| `bool` | checkbox | `float` (0/1) or `bool` |
+| `list` | combo; `options: [{label, value}]` | `float` or `int` |
+| `color` | picker with alpha; `"#RRGGBB"` or `"#AARRGGBB"` | `float4` or `float3` |
+| `source` | list of OBS sources and scenes | `texture2d` |
+| `image` | file picker; the path may be relative to the pack | `texture2d` |
+
+Any text (`name`, `label`, `group`, `tooltip`, `description`, `options[].label`, `presets[].name`) accepts a string or an object per language. If OBS's language is missing, the engine uses the same language from another region, then `en-US`, and finally the first one it finds.
+
+**Passes:**
+
+- Each pass draws to a texture named by `output`. The **last** pass draws straight to the filter's output, so its `output` and `scale` are ignored.
+- `inputs` binds each `uniform texture2d` to `"source"` (the unprocessed source) or to the `output` of an earlier pass. If you leave it out, `image` gets the previous pass.
+- `scale`: from 0.05 to 4, relative to the source size.
+- `format`: `rgba16f` (the default, allows values above 1), `rgba32f`, `rgba8` or `r16f`.
+- `technique`: `Draw` by default.
+
+#### Automatic uniforms
+
+The engine fills these uniforms if the `.effect` declares them:
+
+| uniform | value |
+|---|---|
+| `uv_size`, `uv_pixel_interval` | size of the current pass and its inverse |
+| `source_size` | size of the original source |
+| `elapsed_time` | seconds since the filter was created |
+| `<tex>_texel`, `<tex>_size` | for each bound texture (inputs and `source`/`image` parameters) |
+| `<tex>_valid` | `1.0` if the optional texture exists and `0.0` if not |
+
+#### Hot reload
+
+Every 0.75 s the filter checks the date and size of the active pack's files. If anything changed, it rereads the manifest and recompiles. When a shader fails to compile, the filter passes the image through unchanged and shows the error under **Status** in the properties.
+
+#### D3D11/OpenGL compatibility rules
+
+OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work everywhere:
+
+- Use function-style casts (`float(i)`, `int(x)`); C-style casts are not translated.
+- Inside loops, use `tex.SampleLevel(sampler, uv, 0.0)` instead of `Sample`.
+- Loops need a constant bound; for a dynamic bound use `if (i >= n) break;`.
+- Do not name variables `sample`, `input`, `output`, `half`, `filter` or `texture`.
+
+### Optical Bokeh notes
+
+- It runs at half resolution in three passes: **prefilter** (linearizes, rebuilds highlights and computes the CoC), **bokeh** (gather with an aperture kernel) and **composite** (blends by CoC and goes back to sRGB).
+- **Highlights:** SDR video clips at 1.0. *Gain* gives them energy back; without it the discs look gray instead of bright.
+- **Focus:** without a mask, the blur is uniform. If you pick another source as the mask (white = sharp), for example the output of Background Removal, the subject stays in focus. With *Depth map* you can use any grayscale source.
+- **PNG apertures:** a square image, white = light passes. To make more, use `scripts/make_apertures.py`.
+- **Cost:** the bokeh pass reads `quality` samples per pixel at half resolution, three times that with chromatic aberration. If your GPU struggles, start at 64.
+
+### Known limitations
+
+- It works in SDR/sRGB; there is no specific HDR handling yet.
+- Depth depends on the mask you give it; the plugin does not estimate depth.
+- Passes are limited to 32 per pack.
+
+### Development Transparency & AI Disclosure
+
+In compliance with the [OBS Project Resource Guidelines](https://obsproject.com/forum/resources/) and the [OBS AI/Machine Learning Policy](https://github.com/obsproject/obs-studio/blob/master/CONTRIBUTING.md#aimachine-learning-policy):
+
+- **AI Assistance:** This plugin was developed with the assistance of AI coding tools for the C pack engine, the pack shaders, the simulation scripts, cross-platform CI, and documentation, under the author's direction, review, and testing.
+- **Verification & Testing:** Built in CI for Windows, macOS, and Ubuntu, and tested live in OBS Studio 33 on Windows (both packs, blade aperture and PNG aperture). The macOS and Linux packages are built from the same code and untested on hardware.
+
+## License
+
+GPL-2.0-or-later, like libobs.

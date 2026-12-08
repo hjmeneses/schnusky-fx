@@ -27,10 +27,17 @@ bool obs_module_load(void)
 {
 	fx_pack_set_locale(obs_get_locale());
 
-	char *builtin = obs_module_file("packs");
-	char *user = obs_module_config_path("packs");
-	if (user)
-		os_mkdirs(user);
+	/* Rutas absolutas: con OBS portátil o en Program Files, obs_module_file
+	 * devuelve "../../…", y una ruta relativa ya resuelta se volvería a unir
+	 * a la carpeta del pack al dibujar. */
+	char *rel = obs_module_file("packs");
+	char *builtin = rel ? os_get_abs_path_ptr(rel) : NULL;
+	bfree(rel);
+	char *rel_user = obs_module_config_path("packs");
+	if (rel_user)
+		os_mkdirs(rel_user);
+	char *user = rel_user ? os_get_abs_path_ptr(rel_user) : NULL;
+	bfree(rel_user);
 
 	fx_registry_init(builtin, user);
 	bfree(builtin);
