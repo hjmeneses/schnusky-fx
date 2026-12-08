@@ -1,0 +1,20 @@
+{
+  "forbid": [
+    {
+      "why": "OBS 33 quitó gs_image_file_t: usar gs_image_file_ex_*",
+      "pattern": "\\bgs_image_file_(t|init|free|init_texture)\\b",
+      "paths": [
+        "src"
+      ],
+      "why_en": "OBS 33 removed gs_image_file_t: use gs_image_file_ex_*"
+    },
+    {
+      "why": "OBS guarda en caché el .effect toda la sesión y rompería la recarga en caliente",
+      "pattern": "gs_effect_create_from_file\\s*\\(",
+      "paths": [
+        "src"
+      ],
+      "why_en": "OBS caches the .effect for the whole session, which would break hot reload"
+    }
+  ]
+}

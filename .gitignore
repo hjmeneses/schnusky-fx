@@ -27,3 +27,5 @@
 
 # Exclude CMake build number cache
 /cmake/.CMakeBuildNumber
+!/TESTING.md
+!/.gates.json
