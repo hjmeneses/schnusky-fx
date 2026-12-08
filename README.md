@@ -19,7 +19,7 @@ Incluye dos packs:
 
 *Esta segunda imagen sale de `scripts/simulate_bokeh.py`, una réplica en NumPy de los shaders. No es una captura de OBS.*
 
-**Estado:** versión 0.1.0, compilada para OBS 33 y probada en Windows. Los paquetes de macOS y Ubuntu salen del mismo código, sin pruebas en esas plataformas.
+**Estado:** versión 0.1.1, compilada para OBS 33 y probada en Windows. Los paquetes de macOS y Ubuntu salen del mismo código, sin pruebas en esas plataformas.
 
 ---
 
@@ -219,7 +219,7 @@ It ships with two packs:
 
 *Captured in OBS Studio 33: Optical Bokeh with default values (left) and Film halation (right). The preset image above comes from `scripts/simulate_bokeh.py`, a NumPy replica of the shaders, not from OBS.*
 
-**Status:** version 0.1.0, built for OBS 33 and tested on Windows. The macOS and Ubuntu packages are built from the same code and untested on those platforms.
+**Status:** version 0.1.1, built for OBS 33 and tested on Windows. The macOS and Ubuntu packages are built from the same code and untested on those platforms.
 
 ### Install
 
