@@ -8,11 +8,11 @@
 // para que una forma asimétrica (corazón, estrella) salga derecha.
 
 uniform float4x4 ViewProj;
-uniform texture2d image;          // rgb lineal + CoC
+uniform texture2d image;          // rgb lineal + CoC en alfa
 uniform texture2d soft;           // lo mismo a la mitad de tamaño (downsample)
 uniform float soft_valid;
 uniform texture2d softer;         // y a un cuarto (downsample otra vez)
-uniform float softer_valid; en alfa
+uniform float softer_valid;
 uniform float2 uv_size;
 
 uniform texture2d aperture_shape;

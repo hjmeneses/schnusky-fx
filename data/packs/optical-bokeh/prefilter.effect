@@ -14,6 +14,13 @@ uniform float focal_distance;
 uniform float depth_falloff;
 uniform float invert_mask;
 
+// Depth Contract v1: RG16 empaquetado, 1 = cerca (lo llena el filtro Profundidad automática)
+uniform texture2d depth_map;
+uniform float depth_map_valid;
+uniform float depth_invert;
+uniform float depth_gamma;
+uniform float depth_edge_bias;
+
 uniform float highlight_threshold;
 uniform float highlight_knee;
 uniform float highlight_gain;
@@ -84,7 +91,15 @@ float4 PSPrefilter(VertData v_in) : TARGET
 
 	// CoC: 0 = nítido, 1 = desenfoque máximo
 	float coc = 1.0;
-	if (focus_source_valid > 0.5) {
+	if (depth_map_valid > 0.5) {
+		// d es lineal en R y G, así que el filtro Linear da el bilineal correcto (§4 del contrato)
+		float2 rg = depth_map.SampleLevel(def_sampler, uv, 0.0).rg;
+		float dm = (rg.r * 65280.0 + rg.g * 255.0) / 65535.0;
+		if (depth_invert > 0.5)
+			dm = 1.0 - dm;
+		dm = pow(saturate(dm), max(depth_gamma, 0.01));
+		coc = saturate(abs(dm + depth_edge_bias - focal_distance) * depth_falloff);
+	} else if (focus_source_valid > 0.5) {
 		float m = focus_source.SampleLevel(def_sampler, uv, 0.0).r;
 		if (invert_mask > 0.5)
 			m = 1.0 - m;
