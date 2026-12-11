@@ -19,7 +19,7 @@ Incluye dos packs:
 
 *Esta segunda imagen sale de `scripts/simulate_bokeh.py`, una réplica en NumPy de los shaders. No es una captura de OBS.*
 
-**Estado:** versión 0.1.1, compilada para OBS 33 y probada en Windows. Los paquetes de macOS y Ubuntu salen del mismo código, sin pruebas en esas plataformas.
+**Estado:** versión 0.1.2, compilada para OBS 33 y probada en Windows. Los paquetes de macOS y Ubuntu salen del mismo código, sin pruebas en esas plataformas.
 
 ---
 
@@ -183,14 +183,14 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 - Corre a media resolución en seis pases: **prefiltro** (lee la fuente a su tamaño original, reconstruye las altas luces en cada lectura y calcula el CoC), dos **reducciones** (1/4 y 1/8 de resolución), **bokeh** (gather con kernel de diafragma), **limpieza** (promedia el ruido del gather) y **composición** (mezcla según el CoC y regresa a sRGB).
 - **Sin granulado:** cada píxel gira la espiral de muestras, y cuando la separación entre muestras es mayor que un píxel, el bokeh lee de una copia reducida. Así una luz más chica que esa separación aparece en todas las muestras y no solo en algunas. La limpieza promedia lo que queda, sin tocar las zonas enfocadas.
 - **Altas luces:** el video SDR recorta en 1.0. *Ganancia* les devuelve energía; sin ella, los discos se ven grises en lugar de brillantes.
-- **Enfoque:** sin máscara, el desenfoque es uniforme. Si eliges otra fuente como máscara (blanco = nítido), por ejemplo la salida de Background Removal, el sujeto queda enfocado. Con *Mapa de profundidad* puedes usar cualquier fuente en escala de grises.
+- **Enfoque:** sin máscara, el desenfoque es uniforme. Si eliges otra fuente como máscara (blanco = nítido), por ejemplo la salida de Background Removal, el sujeto queda enfocado. Con *Mapa de profundidad* puedes usar cualquier fuente en escala de grises. También acepta un archivo de mapa de profundidad de 16 bits empaquetado en rojo y verde (*Mapa de profundidad (Depth Contract)*, 1 = cerca), que tiene prioridad sobre la máscara.
 - **Aperturas PNG:** imagen cuadrada, blanco = luz que pasa. Para generar más, usa `scripts/make_apertures.py`.
 - **Costo:** el pase de bokeh hace `calidad` lecturas por píxel a media resolución, el triple si hay aberración cromática; la limpieza agrega 25 lecturas. Si tu GPU sufre, empieza con 64.
 
 ## Limitaciones conocidas
 
 - Se trabaja en SDR/sRGB; todavía no hay manejo específico de HDR.
-- La profundidad depende de la máscara que le des; el plugin no estima profundidad.
+- La profundidad depende de la máscara o del mapa que le des; el plugin no estima profundidad.
 - Los pases están limitados a 32 por pack.
 
 ## Transparencia y uso de IA
@@ -219,7 +219,7 @@ It ships with two packs:
 
 *Captured in OBS Studio 33: Optical Bokeh with default values (left) and Film halation (right). The preset image above comes from `scripts/simulate_bokeh.py`, a NumPy replica of the shaders, not from OBS.*
 
-**Status:** version 0.1.1, built for OBS 33 and tested on Windows. The macOS and Ubuntu packages are built from the same code and untested on those platforms.
+**Status:** version 0.1.2, built for OBS 33 and tested on Windows. The macOS and Ubuntu packages are built from the same code and untested on those platforms.
 
 ### Install
 
@@ -375,14 +375,14 @@ OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work 
 - It runs at half resolution in six passes: **prefilter** (reads the source at its original size, rebuilds highlights on each read and computes the CoC), two **downsamples** (1/4 and 1/8 resolution), **bokeh** (gather with an aperture kernel), **cleanup** (averages the gather noise) and **composite** (blends by CoC and goes back to sRGB).
 - **No grain:** each pixel rotates the sample spiral, and when the spacing between samples is larger than a pixel, the bokeh reads from a downsampled copy. That way a light smaller than that spacing lands in every sample instead of only some. The cleanup pass averages what is left, without touching in-focus areas.
 - **Highlights:** SDR video clips at 1.0. *Gain* gives them energy back; without it the discs look gray instead of bright.
-- **Focus:** without a mask, the blur is uniform. If you pick another source as the mask (white = sharp), for example the output of Background Removal, the subject stays in focus. With *Depth map* you can use any grayscale source.
+- **Focus:** without a mask, the blur is uniform. If you pick another source as the mask (white = sharp), for example the output of Background Removal, the subject stays in focus. With *Depth map* you can use any grayscale source. It also takes a 16-bit depth map file packed into red and green (*Depth map (Depth Contract)*, 1 = near), which takes priority over the mask.
 - **PNG apertures:** a square image, white = light passes. To make more, use `scripts/make_apertures.py`.
 - **Cost:** the bokeh pass reads `quality` samples per pixel at half resolution, three times that with chromatic aberration; the cleanup adds 25 reads. If your GPU struggles, start at 64.
 
 ### Known limitations
 
 - It works in SDR/sRGB; there is no specific HDR handling yet.
-- Depth depends on the mask you give it; the plugin does not estimate depth.
+- Depth depends on the mask or map you give it; the plugin does not estimate depth.
 - Passes are limited to 32 per pack.
 
 ### Development Transparency & AI Disclosure
