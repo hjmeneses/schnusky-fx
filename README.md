@@ -29,7 +29,7 @@ Descarga el paquete de tu sistema desde **Actions** (artefactos de cada build) o
 
 | SO | Paquete | Dónde va |
 |---|---|---|
-| Windows | `schnusky-fx-<versión>-windows-x64.zip` | Descomprime en `C:\ProgramData\obs-studio\plugins\`. Debe quedar `…\plugins\schnusky-fx\bin\64bit\schnusky-fx.dll` junto a `…\plugins\schnusky-fx\data\` |
+| Windows | `schnusky-fx-<versión>-windows-x64.zip` | Descomprime en `C:\ProgramData\obs-studio\plugins\`. Debe quedar `…\plugins\schnusky-fx\schnusky-fx.dll` junto a `…\plugins\schnusky-fx\data\` |
 | macOS | `.pkg` o `.tar.xz` universal | El `.pkg` lo instala solo |
 | Ubuntu 26.04 | `.deb` o `.tar.xz` | `sudo apt install ./schnusky-fx-*.deb` |
 
@@ -227,7 +227,7 @@ Download the package for your system from **Releases**, or from **Actions** (art
 
 | OS | Package | Where it goes |
 |---|---|---|
-| Windows | `schnusky-fx-<version>-windows-x64.zip` | Unzip into `C:\ProgramData\obs-studio\plugins\`. You should end up with `…\plugins\schnusky-fx\bin\64bit\schnusky-fx.dll` next to `…\plugins\schnusky-fx\data\` |
+| Windows | `schnusky-fx-<version>-windows-x64.zip` | Unzip into `C:\ProgramData\obs-studio\plugins\`. You should end up with `…\plugins\schnusky-fx\schnusky-fx.dll` next to `…\plugins\schnusky-fx\data\` |
 | macOS | `.pkg` or universal `.tar.xz` | The `.pkg` installs itself |
 | Ubuntu 26.04 | `.deb` or `.tar.xz` | `sudo apt install ./schnusky-fx-*.deb` |
 
