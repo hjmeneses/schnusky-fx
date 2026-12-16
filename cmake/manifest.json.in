@@ -1,0 +1,16 @@
+{
+  "display_name": "Schnusky FX Engine",
+  "id": "com.github.hjmeneses.schnusky-fx",
+  "version": "@PLUGIN_VERSION@",
+  "authors": ["SchnuskySoft"],
+  "name": "schnusky-fx",
+  "description": "Multi-pass effect pack engine for OBS with hot reload: optical bokeh and film halation",
+  "os_arch": "windows-x64, macos, ubuntu-x86_64",
+  "urls": {
+    "repository": "https://github.com/hjmeneses/schnusky-fx",
+    "website": "https://github.com/hjmeneses/schnusky-fx",
+    "support": "https://github.com/hjmeneses/schnusky-fx/issues"
+  },
+  "has_banner": false,
+  "has_icon": false
+}

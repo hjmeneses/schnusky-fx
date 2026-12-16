@@ -48,3 +48,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
+
+configure_file(cmake/manifest.json.in manifest.json @ONLY)
+target_add_resource(${CMAKE_PROJECT_NAME} "${CMAKE_CURRENT_BINARY_DIR}/manifest.json")
