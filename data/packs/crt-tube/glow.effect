@@ -1,0 +1,87 @@
+// Tele de tubo — pases 3 a 5: el resplandor. La luz que se dispersa dentro del vidrio, a un cuarto de tamaño.
+uniform texture2d image;
+uniform float2 image_texel;
+uniform float2 uv_size;
+
+uniform float4x4 ViewProj;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+// Reduce a un cuarto: cuatro lecturas bilineales promedian el bloque de 4x4
+float4 PSShrink(VertData v_in) : TARGET
+{
+	float3 c = image.SampleLevel(def_sampler, v_in.uv + float2(-image_texel.x, -image_texel.y), 0.0).rgb;
+	c += image.SampleLevel(def_sampler, v_in.uv + float2(image_texel.x, -image_texel.y), 0.0).rgb;
+	c += image.SampleLevel(def_sampler, v_in.uv + float2(-image_texel.x, image_texel.y), 0.0).rgb;
+	c += image.SampleLevel(def_sampler, v_in.uv + float2(image_texel.x, image_texel.y), 0.0).rgb;
+	return float4(c * 0.25, 1.0);
+}
+
+// Sigma = 1.5 % del alto en las dos direcciones
+float3 blur(float2 uv, float2 dir)
+{
+	float2 stride = dir * (0.015 * 0.4 * uv_size.y) / uv_size;
+	float3 acc = float3(0.0, 0.0, 0.0);
+	float wsum = 0.0;
+	for (int i = -6; i <= 6; i++) {
+		float fi = float(i);
+		float w = exp(-0.08 * fi * fi);
+		acc += image.SampleLevel(def_sampler, uv + stride * fi, 0.0).rgb * w;
+		wsum += w;
+	}
+	return acc / wsum;
+}
+
+float4 PSBlurH(VertData v_in) : TARGET
+{
+	return float4(blur(v_in.uv, float2(1.0, 0.0)), 1.0);
+}
+
+float4 PSBlurV(VertData v_in) : TARGET
+{
+	return float4(blur(v_in.uv, float2(0.0, 1.0)), 1.0);
+}
+
+technique Shrink
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSShrink(v_in);
+	}
+}
+
+technique BlurH
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBlurH(v_in);
+	}
+}
+
+technique BlurV
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBlurV(v_in);
+	}
+}

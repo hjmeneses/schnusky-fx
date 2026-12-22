@@ -1,0 +1,83 @@
+// Tele de tubo — pases 1 y 2: la señal. Deja la imagen en luz lineal, con un solo color por línea de
+// barrido y la definición horizontal que alcanzaba la tele.
+uniform texture2d image;
+uniform float2 uv_size;
+uniform float scan_lines;
+uniform float h_res;
+uniform float saturation;
+
+uniform float4x4 ViewProj;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float3 srgb_to_linear(float3 c)
+{
+	c = max(c, float3(0.0, 0.0, 0.0));
+	float3 lo = c / 12.92;
+	float3 hi = pow((c + 0.055) / 1.055, float3(2.4, 2.4, 2.4));
+	return lerp(hi, lo, step(c, float3(0.04045, 0.04045, 0.04045)));
+}
+
+// Promedia la fuente a lo alto de cada línea: 6 lecturas repartidas parejo
+float4 PSLines(VertData v_in) : TARGET
+{
+	float row = floor(v_in.uv.y * scan_lines);
+	float3 acc = float3(0.0, 0.0, 0.0);
+	for (int i = 0; i < 6; i++) {
+		float y = (row + (float(i) + 0.5) / 6.0) / scan_lines;
+		acc += srgb_to_linear(image.SampleLevel(def_sampler, float2(v_in.uv.x, y), 0.0).rgb);
+	}
+	float3 c = acc / 6.0;
+	float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+	return float4(max(lerp(float3(l, l, l), c, saturation), float3(0.0, 0.0, 0.0)), 1.0);
+}
+
+// Ancho de banda: gaussiana horizontal de media columna
+float4 PSBand(VertData v_in) : TARGET
+{
+	float stride = 0.25 / h_res; // 9 lecturas cubren 2 sigmas por lado
+	float3 acc = float3(0.0, 0.0, 0.0);
+	float wsum = 0.0;
+	for (int i = -4; i <= 4; i++) {
+		float fi = float(i);
+		float w = exp(-0.125 * fi * fi);
+		acc += image.SampleLevel(def_sampler, float2(v_in.uv.x + fi * stride, v_in.uv.y), 0.0).rgb * w;
+		wsum += w;
+	}
+	return float4(acc / wsum, 1.0);
+}
+
+technique Lines
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSLines(v_in);
+	}
+}
+
+technique Band
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBand(v_in);
+	}
+}

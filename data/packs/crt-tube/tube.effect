@@ -1,0 +1,169 @@
+// Tele de tubo — pase 6: el tubo. Curva la pantalla, dibuja el haz línea por línea, lo pasa por la rejilla
+// de apertura y agrega hilos, resplandor y vidrio.
+uniform texture2d image;
+uniform texture2d picture;
+uniform texture2d glow;
+uniform float2 uv_size;
+
+uniform float scan_lines;
+uniform float scan_strength;
+uniform float beam_bloom;
+uniform float grille_pitch;
+uniform float grille_strength;
+uniform float wires;
+uniform float wire_strength;
+uniform float curve_x;
+uniform float curve_y;
+uniform float corner;
+uniform float vignette;
+uniform float outside;
+uniform float brightness;
+uniform float glow_strength;
+uniform float glass;
+
+uniform float4x4 ViewProj;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float3 linear_to_srgb(float3 c)
+{
+	c = saturate(c);
+	float3 lo = c * 12.92;
+	float3 hi = 1.055 * pow(c, float3(0.41666, 0.41666, 0.41666)) - 0.055;
+	return lerp(hi, lo, step(c, float3(0.0031308, 0.0031308, 0.0031308)));
+}
+
+// Vidrio abombado visto de frente: rayo contra un paraboloide. Con ky = 0 es un cilindro: las verticales
+// quedan rectas y las horizontales se arquean.
+float bulge(float2 p, float2 k)
+{
+	float a = dot(k, p * p);
+	return 2.0 / (1.0 + sqrt(max(1.0 - 4.0 * a, 0.0)));
+}
+
+float2 to_screen(float2 uv)
+{
+	float2 k = float2(curve_x, curve_y) * 0.12;
+	float2 p = uv * 2.0 - 1.0;
+	float s = bulge(p, k);
+	float2 edge = float2(bulge(float2(1.0, 0.0), k), bulge(float2(0.0, 1.0), k));
+	return p * s / edge * 0.5 + 0.5;
+}
+
+// Un renglón del haz en la distancia dist (en líneas). Más luz = haz más ancho; fp2 es la varianza de un
+// píxel de salida, que evita el moiré cuando hay pocas filas por línea.
+float3 beam(float2 suv, float row, float fp2)
+{
+	float inside = step(0.0, row) * step(row, scan_lines - 1.0);
+	float3 c = picture.SampleLevel(def_sampler, float2(suv.x, (row + 0.5) / scan_lines), 0.0).rgb * inside;
+	float dist = suv.y * scan_lines - (row + 0.5);
+	float3 sigma = 0.2 + 0.32 * beam_bloom * sqrt(saturate(c));
+	float3 v = sigma * sigma + fp2;
+	float3 spot = exp(-0.5 * dist * dist / v) / sqrt(6.2831853 * v);
+	float flat_w = saturate(1.0 - abs(dist));
+	return c * lerp(float3(flat_w, flat_w, flat_w), spot, scan_strength);
+}
+
+// Integral de una franja periódica de ancho duty: da la cobertura exacta de cada píxel
+float stripe_sum(float x, float duty)
+{
+	return floor(x) * duty + min(frac(x), duty);
+}
+
+float stripe(float x, float w, float start, float duty)
+{
+	return (stripe_sum(x + w - start, duty) - stripe_sum(x - start, duty)) / (w * duty);
+}
+
+// Rejilla de apertura: franjas R, G, B con un hueco negro angosto. Promedio 1 por canal.
+float3 grille(float px)
+{
+	float w = 1.0 / grille_pitch;
+	float x = floor(px) * w;
+	float duty = 0.29;
+	float gap = (1.0 / 3.0 - duty) * 0.5;
+	return float3(stripe(x, w, gap, duty), stripe(x, w, gap + 1.0 / 3.0, duty), stripe(x, w, gap + 2.0 / 3.0, duty));
+}
+
+// Sombra de un hilo tensor, centrada en la línea de barrido más cercana para que no caiga en un hueco
+float wire(float y, float at)
+{
+	float center = (floor(at * scan_lines) + 0.5) / scan_lines;
+	float sigma = max(0.7 / uv_size.y, 0.0007);
+	float d = (y - center) / sigma;
+	return exp(-0.5 * d * d);
+}
+
+float4 PSTube(VertData v_in) : TARGET
+{
+	float2 suv = to_screen(v_in.uv);
+
+	// Pantalla con esquinas redondeadas, en unidades del alto
+	float aspect = uv_size.x / uv_size.y;
+	float2 q = abs(suv - 0.5) * float2(aspect, 1.0) - (float2(aspect, 1.0) * 0.5 - corner);
+	float sd = length(max(q, float2(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - corner;
+	float mask = saturate(0.5 - sd * uv_size.y);
+
+	// Haz: la línea más cercana y sus dos vecinas
+	float row = floor(suv.y * scan_lines);
+	float fp = scan_lines / uv_size.y;
+	float fp2 = fp * fp / 12.0;
+	float3 c = beam(suv, row - 1.0, fp2) + beam(suv, row, fp2) + beam(suv, row + 1.0, fp2);
+	c *= brightness;
+
+	// Rejilla: en las zonas claras el fósforo se satura y las franjas se notan menos
+	float3 depth = grille_strength * (1.0 - 0.55 * saturate(c));
+	c *= lerp(float3(1.0, 1.0, 1.0), grille(v_in.uv.x * uv_size.x), depth);
+
+	// Hilos tensores
+	float w = 0.0;
+	if (wires > 1.5)
+		w = wire(suv.y, 1.0 / 3.0) + wire(suv.y, 2.0 / 3.0);
+	else if (wires > 0.5)
+		w = wire(suv.y, 2.0 / 3.0);
+	c *= 1.0 - wire_strength * saturate(w);
+
+	// Resplandor: parte de la luz se dispersa en el vidrio
+	float3 g = glow.SampleLevel(def_sampler, suv, 0.0).rgb * brightness;
+	c = lerp(c, g, glow_strength * 0.5);
+
+	// Lo que pasa de blanco se reparte entre los tres canales
+	float3 over = max(c - 1.0, float3(0.0, 0.0, 0.0));
+	c += (over.r + over.g + over.b) / 3.0;
+
+	float2 e = (suv - 0.5) * 2.0;
+	float edge = dot(e, e) * 0.5;
+	c *= 1.0 - vignette * 0.6 * edge * edge;
+	c += glass * (1.0 - 0.5 * suv.y);
+
+	float a = image.SampleLevel(def_sampler, suv, 0.0).a;
+	if (outside > 0.5)
+		return float4(linear_to_srgb(c), a * mask);
+	return float4(linear_to_srgb(c * mask), a);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSTube(v_in);
+	}
+}
