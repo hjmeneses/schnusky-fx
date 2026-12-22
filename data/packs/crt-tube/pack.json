@@ -112,7 +112,7 @@
     { "name": { "es-MX": "Monitor de estudio", "en-US": "Studio monitor" },
       "values": { "scan_lines": 240, "scan_strength": 0.9, "beam_bloom": 0.45, "h_res": 1200, "grille_pitch": 3, "grille_strength": 0.45, "wires": 1, "wire_strength": 0.35, "screen_43": true, "curve_x": 0.2, "curve_y": 0, "corner": 0.03, "vignette": 0.1, "brightness": 1.15, "saturation": 1.05, "mono": 0, "phosphor": 4294967295, "glow_strength": 0.12, "glass": 0.004 } },
     { "name": { "es-MX": "Tele de los 60", "en-US": "60s TV set" },
-      "values": { "scan_lines": 240, "scan_strength": 0.4, "beam_bloom": 0.9, "h_res": 380, "grille_pitch": 3, "grille_strength": 0, "wires": 0, "wire_strength": 0, "screen_43": true, "curve_x": 0.6, "curve_y": 0.6, "corner": 0.16, "vignette": 0.6, "brightness": 1.1, "saturation": 1, "mono": 1, "phosphor": 4294962404, "glow_strength": 0.5, "glass": 0.015 } },
+      "values": { "scan_lines": 240, "scan_strength": 0.4, "beam_bloom": 0.9, "h_res": 380, "grille_pitch": 3, "grille_strength": 0, "wires": 0, "wire_strength": 0, "screen_43": true, "curve_x": 0.6, "curve_y": 0.6, "corner": 0.16, "vignette": 0.6, "brightness": 1.5, "saturation": 1, "mono": 1, "phosphor": 4294964722, "glow_strength": 0.35, "glass": 0.008 } },
     { "name": { "es-MX": "Fósforo verde", "en-US": "Green phosphor" },
       "values": { "scan_lines": 360, "scan_strength": 0.7, "beam_bloom": 0.4, "h_res": 1000, "grille_pitch": 3, "grille_strength": 0, "wires": 0, "wire_strength": 0, "screen_43": false, "curve_x": 0.35, "curve_y": 0.35, "corner": 0.06, "vignette": 0.3, "brightness": 1.25, "saturation": 1, "mono": 1, "phosphor": 4286250813, "glow_strength": 0.35, "glass": 0.006 } },
     { "name": { "es-MX": "Fósforo ámbar", "en-US": "Amber phosphor" },

@@ -181,6 +181,10 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 
 ## Notas de Tele de tubo
 
+![Un perro gigante atacando la Ciudad de México, visto en cuatro presets: Trinitron 90s en 4:3, tele de los 60 en blanco y negro, Trinitron panorámica y fósforo ámbar](docs/crt-tube.jpg)
+
+*Presets Trinitron 90s (4:3), Tele de los 60, Trinitron panorámica y Fósforo ámbar, dibujados con el plugin fuera de OBS. Imagen original generada con Gemini.*
+
 - Seis pases: **líneas** (un solo color por línea de barrido), **ancho de banda** (definición horizontal), tres de **resplandor** a 1/4 de resolución y **tubo** (curva, haz, rejilla, hilos y vidrio).
 - **Rejilla de apertura:** franjas RGB verticales y continuas, como en las Trinitron. Su promedio es 1, así que no oscurecen la imagen.
 - **Para transmitir**, usa tríos de 6 px o más (preset *Trinitron para transmitir*). Con x264 a 6 Mbps y 1080p, las franjas de 3 px conservaron el 20 % de su color y las de 6 px, el 92 %.
@@ -381,6 +385,10 @@ OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work 
 - Do not name variables `sample`, `input`, `output`, `half`, `filter` or `texture`.
 
 ### CRT television notes
+
+<img src="docs/crt-tube.jpg" alt="A giant dog attacking Mexico City, seen through four presets: 90s Trinitron in 4:3, black-and-white 60s TV set, widescreen Trinitron and amber phosphor" width="900">
+
+*Presets 90s Trinitron (4:3), 60s TV set, Widescreen Trinitron and Amber phosphor, rendered with the plugin outside OBS. Original image generated with Gemini.*
 
 - Six passes: **lines** (a single color per scanline), **bandwidth** (horizontal detail), three **glow** passes at 1/4 resolution and **tube** (curve, beam, grille, wires and glass).
 - **Aperture grille:** continuous vertical RGB stripes, as in Trinitron sets. They average to 1, so they do not darken the picture.
