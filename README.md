@@ -188,6 +188,7 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 - Seis pases: **líneas** (un solo color por línea de barrido), **ancho de banda** (definición horizontal), tres de **resplandor** a 1/4 de resolución y **tubo** (curva, haz, rejilla, hilos y vidrio).
 - **Rejilla de apertura:** franjas RGB verticales y continuas, como en las Trinitron. Su promedio es 1, así que no oscurecen la imagen.
 - **Para transmitir**, usa tríos de 6 px o más (preset *Trinitron para transmitir*). Con x264 a 6 Mbps y 1080p, las franjas de 3 px conservaron el 20 % de su color y las de 6 px, el 92 %.
+- **Movimiento:** grano por línea, temblor de líneas, barra de zumbido (los 60 Hz de la corriente contra los 59.94 del video, una vuelta cada 17 s) y un parpadeo de 3 % como máximo. En 0, la imagen queda quieta.
 - **Presets:** cambian todos los controles menos *Fuera de la pantalla*. Los de un solo color no usan rejilla, porque esos tubos no la tenían.
 - **Costo:** 1.2 ms por cuadro a 1080p en una GTX 1650 Ti.
 
@@ -393,6 +394,7 @@ OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work 
 - Six passes: **lines** (a single color per scanline), **bandwidth** (horizontal detail), three **glow** passes at 1/4 resolution and **tube** (curve, beam, grille, wires and glass).
 - **Aperture grille:** continuous vertical RGB stripes, as in Trinitron sets. They average to 1, so they do not darken the picture.
 - **When streaming**, use triads of 6 px or more (*Trinitron for streaming* preset). With x264 at 6 Mbps and 1080p, 3 px stripes kept 20% of their color and 6 px stripes kept 92%.
+- **Motion:** per-line grain, line jitter, a hum bar (60 Hz mains against 59.94 Hz video, one round every 17 s) and a flicker of 3% at most. At 0 the picture stays still.
 - **Presets** change every control except *Outside the screen*. The single-color ones use no grille, because those tubes had none.
 - **Cost:** 1.2 ms per frame at 1080p on a GTX 1650 Ti.
 

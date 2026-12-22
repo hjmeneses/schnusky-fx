@@ -21,6 +21,9 @@ uniform float outside;
 uniform float brightness;
 uniform float glow_strength;
 uniform float glass;
+uniform float elapsed_time;
+uniform float hum;
+uniform float flicker;
 
 uniform float4x4 ViewProj;
 
@@ -112,6 +115,25 @@ float wire(float y, float at)
 	return exp(-0.5 * d * d);
 }
 
+// Azar sin senos: da lo mismo en Direct3D y OpenGL
+float hash(float3 p)
+{
+	float3 q = frac(p * 0.1031);
+	q += dot(q, q.zyx + 31.32);
+	return frac((q.x + q.y) * q.z);
+}
+
+// Barra de zumbido: los 60 Hz de la corriente contra los 59.94 del video, una vuelta cada ~17 s hacia arriba.
+// Parpadeo: variación lenta de todo el tubo, 3 % como máximo para que nunca llegue a destello.
+float mains(float y)
+{
+	float bar = pow(0.5 + 0.5 * cos(6.2831853 * (y + frac(elapsed_time * 0.06))), 3.0) - 0.3125;
+	float t = frac(elapsed_time / 113.77778) * 1024.0; // 9 valores por segundo
+	float t0 = floor(t);
+	float f = lerp(hash(float3(3.0, 5.0, t0)), hash(float3(3.0, 5.0, t0 + 1.0)), smoothstep(0.0, 1.0, t - t0)) - 0.5;
+	return (1.0 + hum * 0.2 * bar) * (1.0 + flicker * 0.06 * f);
+}
+
 float4 PSTube(VertData v_in) : TARGET
 {
 	// Pantalla 4:3 dentro de una fuente más ancha: suv recorre la pantalla y pic, la imagen
@@ -150,6 +172,7 @@ float4 PSTube(VertData v_in) : TARGET
 	// Resplandor: parte de la luz se dispersa en el vidrio
 	float3 g = glow.SampleLevel(def_sampler, pic, 0.0).rgb * brightness;
 	c = lerp(c, g, glow_strength * 0.5);
+	c *= mains(suv.y);
 
 	// Lo que pasa de blanco se reparte entre los tres canales
 	float3 over = max(c - 1.0, float3(0.0, 0.0, 0.0));

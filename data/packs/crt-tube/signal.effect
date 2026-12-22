@@ -7,6 +7,9 @@ uniform float h_res;
 uniform float saturation;
 uniform float mono;
 uniform float4 phosphor;
+uniform float elapsed_time;
+uniform float grain;
+uniform float jitter;
 
 uniform float4x4 ViewProj;
 
@@ -52,19 +55,38 @@ float4 PSLines(VertData v_in) : TARGET
 	return float4(lerp(c, l * srgb_to_linear(phosphor.rgb), mono), 1.0);
 }
 
-// Ancho de banda: gaussiana horizontal de media columna
+// Azar sin senos: da lo mismo en Direct3D y OpenGL
+float hash(float3 p)
+{
+	float3 q = frac(p * 0.1031);
+	q += dot(q, q.zyx + 31.32);
+	return frac((q.x + q.y) * q.z);
+}
+
+// Ancho de banda: gaussiana horizontal de media columna. Aquí entra lo que se mueve en la señal: cada
+// línea se corre un poco (temblor) y lleva su propio ruido (grano), distintos en cada campo.
 float4 PSBand(VertData v_in) : TARGET
 {
+	float row = floor(v_in.uv.y * scan_lines);
+	float field = floor(frac(elapsed_time / 17.0) * 1019.0); // 59.94 campos por segundo
+	float x = v_in.uv.x + (hash(float3(7.0, row, field)) - 0.5) * jitter * 0.0016;
+
 	float stride = 0.25 / h_res; // 9 lecturas cubren 2 sigmas por lado
 	float3 acc = float3(0.0, 0.0, 0.0);
 	float wsum = 0.0;
 	for (int i = -4; i <= 4; i++) {
 		float fi = float(i);
 		float w = exp(-0.125 * fi * fi);
-		acc += image.SampleLevel(def_sampler, float2(v_in.uv.x + fi * stride, v_in.uv.y), 0.0).rgb * w;
+		acc += image.SampleLevel(def_sampler, float2(x + fi * stride, v_in.uv.y), 0.0).rgb * w;
 		wsum += w;
 	}
-	return float4(acc / wsum, 1.0);
+
+	// El ruido se suma a la señal, antes de la gamma del tubo; dura una columna de ancho
+	float col = v_in.uv.x * h_res;
+	float c0 = floor(col);
+	float n = lerp(hash(float3(c0, row, field)), hash(float3(c0 + 1.0, row, field)), smoothstep(0.0, 1.0, col - c0)) - 0.5;
+	float3 s = max(sqrt(max(acc / wsum, float3(0.0, 0.0, 0.0))) + n * grain * 0.16, float3(0.0, 0.0, 0.0));
+	return float4(s * s, 1.0);
 }
 
 technique Lines

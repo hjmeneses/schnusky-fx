@@ -92,7 +92,28 @@
       "label": { "es-MX": "Luz del cuarto en el vidrio", "en-US": "Room light on the glass" },
       "group": { "es-MX": "Luz y color", "en-US": "Light and color" },
       "tooltip": { "es-MX": "Levanta un poco los negros, como un tubo apagado que se ve gris.",
-                   "en-US": "Lifts the blacks a little, like a switched-off tube that looks gray." } }
+                   "en-US": "Lifts the blacks a little, like a switched-off tube that looks gray." } },
+
+    { "id": "grain", "type": "float", "min": 0, "max": 1, "default": 0.2,
+      "label": { "es-MX": "Grano", "en-US": "Grain" },
+      "group": { "es-MX": "Movimiento", "en-US": "Motion" },
+      "tooltip": { "es-MX": "Ruido fino de la señal. Al transmitir gasta bitrate: déjalo en 0.",
+                   "en-US": "Fine signal noise. It costs bitrate when streaming: leave it at 0." } },
+    { "id": "jitter", "type": "float", "min": 0, "max": 1, "default": 0.15,
+      "label": { "es-MX": "Temblor de líneas", "en-US": "Line jitter" },
+      "group": { "es-MX": "Movimiento", "en-US": "Motion" },
+      "tooltip": { "es-MX": "Cada línea se corre una fracción de píxel.",
+                   "en-US": "Each line shifts by a fraction of a pixel." } },
+    { "id": "hum", "type": "float", "min": 0, "max": 1, "default": 0.3,
+      "label": { "es-MX": "Barra de zumbido", "en-US": "Hum bar" },
+      "group": { "es-MX": "Movimiento", "en-US": "Motion" },
+      "tooltip": { "es-MX": "Franja tenue que sube despacio, una vuelta cada 17 segundos.",
+                   "en-US": "Faint band that climbs slowly, one round every 17 seconds." } },
+    { "id": "flicker", "type": "float", "min": 0, "max": 1, "default": 0.1,
+      "label": { "es-MX": "Parpadeo", "en-US": "Flicker" },
+      "group": { "es-MX": "Movimiento", "en-US": "Motion" },
+      "tooltip": { "es-MX": "Variación leve del brillo, 3 % como máximo.",
+                   "en-US": "Slight brightness variation, 3% at most." } }
   ],
   "passes": [
     { "effect": "signal.effect", "technique": "Lines", "output": "rows", "inputs": { "image": "source" } },
@@ -104,18 +125,18 @@
   ],
   "presets": [
     { "name": { "es-MX": "Trinitron 90s (4:3)", "en-US": "90s Trinitron (4:3)" },
-      "values": { "scan_lines": 240, "scan_strength": 0.55, "beam_bloom": 0.7, "h_res": 800, "grille_pitch": 3, "grille_strength": 0.5, "wires": 2, "wire_strength": 0.4, "screen_43": true, "curve_x": 0.35, "curve_y": 0, "corner": 0.04, "vignette": 0.25, "brightness": 1.1, "saturation": 1.15, "mono": 0, "phosphor": 4294967295, "glow_strength": 0.25, "glass": 0.006 } },
+      "values": { "scan_lines": 240, "scan_strength": 0.55, "beam_bloom": 0.7, "h_res": 800, "grille_pitch": 3, "grille_strength": 0.5, "wires": 2, "wire_strength": 0.4, "screen_43": true, "curve_x": 0.35, "curve_y": 0, "corner": 0.04, "vignette": 0.25, "brightness": 1.1, "saturation": 1.15, "mono": 0, "phosphor": 4294967295, "glow_strength": 0.25, "glass": 0.006, "grain": 0.2, "jitter": 0.15, "hum": 0.3, "flicker": 0.1 } },
     { "name": { "es-MX": "Trinitron panorámica", "en-US": "Widescreen Trinitron" },
-      "values": { "scan_lines": 240, "scan_strength": 0.55, "beam_bloom": 0.7, "h_res": 800, "grille_pitch": 3, "grille_strength": 0.5, "wires": 2, "wire_strength": 0.4, "screen_43": false, "curve_x": 0.35, "curve_y": 0, "corner": 0.04, "vignette": 0.25, "brightness": 1.1, "saturation": 1.15, "mono": 0, "phosphor": 4294967295, "glow_strength": 0.25, "glass": 0.006 } },
+      "values": { "scan_lines": 240, "scan_strength": 0.55, "beam_bloom": 0.7, "h_res": 800, "grille_pitch": 3, "grille_strength": 0.5, "wires": 2, "wire_strength": 0.4, "screen_43": false, "curve_x": 0.35, "curve_y": 0, "corner": 0.04, "vignette": 0.25, "brightness": 1.1, "saturation": 1.15, "mono": 0, "phosphor": 4294967295, "glow_strength": 0.25, "glass": 0.006, "grain": 0.2, "jitter": 0.15, "hum": 0.3, "flicker": 0.1 } },
     { "name": { "es-MX": "Trinitron para transmitir", "en-US": "Trinitron for streaming" },
-      "values": { "scan_lines": 240, "scan_strength": 0.55, "beam_bloom": 0.7, "h_res": 800, "grille_pitch": 6, "grille_strength": 0.5, "wires": 2, "wire_strength": 0.4, "screen_43": false, "curve_x": 0.35, "curve_y": 0, "corner": 0.04, "vignette": 0.25, "brightness": 1.1, "saturation": 1.15, "mono": 0, "phosphor": 4294967295, "glow_strength": 0.25, "glass": 0.006 } },
+      "values": { "scan_lines": 240, "scan_strength": 0.55, "beam_bloom": 0.7, "h_res": 800, "grille_pitch": 6, "grille_strength": 0.5, "wires": 2, "wire_strength": 0.4, "screen_43": false, "curve_x": 0.35, "curve_y": 0, "corner": 0.04, "vignette": 0.25, "brightness": 1.1, "saturation": 1.15, "mono": 0, "phosphor": 4294967295, "glow_strength": 0.25, "glass": 0.006, "grain": 0, "jitter": 0, "hum": 0.3, "flicker": 0 } },
     { "name": { "es-MX": "Monitor de estudio", "en-US": "Studio monitor" },
-      "values": { "scan_lines": 240, "scan_strength": 0.9, "beam_bloom": 0.45, "h_res": 1200, "grille_pitch": 3, "grille_strength": 0.45, "wires": 1, "wire_strength": 0.35, "screen_43": true, "curve_x": 0.2, "curve_y": 0, "corner": 0.03, "vignette": 0.1, "brightness": 1.15, "saturation": 1.05, "mono": 0, "phosphor": 4294967295, "glow_strength": 0.12, "glass": 0.004 } },
+      "values": { "scan_lines": 240, "scan_strength": 0.9, "beam_bloom": 0.45, "h_res": 1200, "grille_pitch": 3, "grille_strength": 0.45, "wires": 1, "wire_strength": 0.35, "screen_43": true, "curve_x": 0.2, "curve_y": 0, "corner": 0.03, "vignette": 0.1, "brightness": 1.15, "saturation": 1.05, "mono": 0, "phosphor": 4294967295, "glow_strength": 0.12, "glass": 0.004, "grain": 0, "jitter": 0, "hum": 0, "flicker": 0 } },
     { "name": { "es-MX": "Tele de los 60", "en-US": "60s TV set" },
-      "values": { "scan_lines": 240, "scan_strength": 0.4, "beam_bloom": 0.9, "h_res": 380, "grille_pitch": 3, "grille_strength": 0, "wires": 0, "wire_strength": 0, "screen_43": true, "curve_x": 0.6, "curve_y": 0.6, "corner": 0.16, "vignette": 0.6, "brightness": 1.5, "saturation": 1, "mono": 1, "phosphor": 4294964722, "glow_strength": 0.35, "glass": 0.008 } },
+      "values": { "scan_lines": 240, "scan_strength": 0.4, "beam_bloom": 0.9, "h_res": 380, "grille_pitch": 3, "grille_strength": 0, "wires": 0, "wire_strength": 0, "screen_43": true, "curve_x": 0.6, "curve_y": 0.6, "corner": 0.16, "vignette": 0.6, "brightness": 1.5, "saturation": 1, "mono": 1, "phosphor": 4294964722, "glow_strength": 0.35, "glass": 0.008, "grain": 0.55, "jitter": 0.6, "hum": 0.6, "flicker": 0.6 } },
     { "name": { "es-MX": "Fósforo verde", "en-US": "Green phosphor" },
-      "values": { "scan_lines": 360, "scan_strength": 0.7, "beam_bloom": 0.4, "h_res": 1000, "grille_pitch": 3, "grille_strength": 0, "wires": 0, "wire_strength": 0, "screen_43": false, "curve_x": 0.35, "curve_y": 0.35, "corner": 0.06, "vignette": 0.3, "brightness": 1.25, "saturation": 1, "mono": 1, "phosphor": 4286250813, "glow_strength": 0.35, "glass": 0.006 } },
+      "values": { "scan_lines": 360, "scan_strength": 0.7, "beam_bloom": 0.4, "h_res": 1000, "grille_pitch": 3, "grille_strength": 0, "wires": 0, "wire_strength": 0, "screen_43": false, "curve_x": 0.35, "curve_y": 0.35, "corner": 0.06, "vignette": 0.3, "brightness": 1.25, "saturation": 1, "mono": 1, "phosphor": 4286250813, "glow_strength": 0.35, "glass": 0.006, "grain": 0.15, "jitter": 0, "hum": 0, "flicker": 0.3 } },
     { "name": { "es-MX": "Fósforo ámbar", "en-US": "Amber phosphor" },
-      "values": { "scan_lines": 360, "scan_strength": 0.7, "beam_bloom": 0.4, "h_res": 1000, "grille_pitch": 3, "grille_strength": 0, "wires": 0, "wire_strength": 0, "screen_43": false, "curve_x": 0.35, "curve_y": 0.35, "corner": 0.06, "vignette": 0.3, "brightness": 1.4, "saturation": 1, "mono": 1, "phosphor": 4280923391, "glow_strength": 0.35, "glass": 0.006 } }
+      "values": { "scan_lines": 360, "scan_strength": 0.7, "beam_bloom": 0.4, "h_res": 1000, "grille_pitch": 3, "grille_strength": 0, "wires": 0, "wire_strength": 0, "screen_43": false, "curve_x": 0.35, "curve_y": 0.35, "corner": 0.06, "vignette": 0.3, "brightness": 1.4, "saturation": 1, "mono": 1, "phosphor": 4280923391, "glow_strength": 0.35, "glass": 0.006, "grain": 0.15, "jitter": 0, "hum": 0, "flicker": 0.3 } }
   ]
 }
