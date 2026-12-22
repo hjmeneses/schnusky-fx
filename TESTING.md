@@ -39,7 +39,7 @@ Sin prueba en ejecución: solo compila en el CI. Revisar a mano en una Mac cuand
 **Prueba de humo:**
 - filtro `schnusky_fx_filter`
 
-**Shaders revisados:** `data/packs/film-halation/composite.effect`, `data/packs/film-halation/extract.effect`, `data/packs/film-halation/glow.effect`, `data/packs/optical-bokeh/bokeh.effect`, `data/packs/optical-bokeh/composite.effect`, `data/packs/optical-bokeh/denoise.effect`, `data/packs/optical-bokeh/downsample.effect`, `data/packs/optical-bokeh/prefilter.effect`
+**Shaders revisados:** `data/packs/crt-tube/glow.effect`, `data/packs/crt-tube/signal.effect`, `data/packs/crt-tube/tube.effect`, `data/packs/film-halation/composite.effect`, `data/packs/film-halation/extract.effect`, `data/packs/film-halation/glow.effect`, `data/packs/optical-bokeh/bokeh.effect`, `data/packs/optical-bokeh/composite.effect`, `data/packs/optical-bokeh/denoise.effect`, `data/packs/optical-bokeh/downsample.effect`, `data/packs/optical-bokeh/prefilter.effect`
 
 **Reglas** (`.gates.json`, fallan el push si aparecen):
 - `\bgs_image_file_(t|init|free|init_texture)\b` en `src`: OBS 33 quitó gs_image_file_t: usar gs_image_file_ex_*
@@ -82,7 +82,7 @@ No runtime test: it only builds in CI. Check by hand on a Mac when UI or graphic
 **Smoke test:**
 - filter `schnusky_fx_filter`
 
-**Shaders checked:** `data/packs/film-halation/composite.effect`, `data/packs/film-halation/extract.effect`, `data/packs/film-halation/glow.effect`, `data/packs/optical-bokeh/bokeh.effect`, `data/packs/optical-bokeh/composite.effect`, `data/packs/optical-bokeh/denoise.effect`, `data/packs/optical-bokeh/downsample.effect`, `data/packs/optical-bokeh/prefilter.effect`
+**Shaders checked:** `data/packs/crt-tube/glow.effect`, `data/packs/crt-tube/signal.effect`, `data/packs/crt-tube/tube.effect`, `data/packs/film-halation/composite.effect`, `data/packs/film-halation/extract.effect`, `data/packs/film-halation/glow.effect`, `data/packs/optical-bokeh/bokeh.effect`, `data/packs/optical-bokeh/composite.effect`, `data/packs/optical-bokeh/denoise.effect`, `data/packs/optical-bokeh/downsample.effect`, `data/packs/optical-bokeh/prefilter.effect`
 
 **Rules** (`.gates.json`, they block the push if found):
 - `\bgs_image_file_(t|init|free|init_texture)\b` in `src`: OBS 33 removed gs_image_file_t: use gs_image_file_ex_*

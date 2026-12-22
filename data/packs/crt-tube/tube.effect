@@ -12,6 +12,7 @@ uniform float grille_pitch;
 uniform float grille_strength;
 uniform float wires;
 uniform float wire_strength;
+uniform float screen_43;
 uniform float curve_x;
 uniform float curve_y;
 uniform float corner;
@@ -69,11 +70,11 @@ float2 to_screen(float2 uv)
 
 // Un renglón del haz en la distancia dist (en líneas). Más luz = haz más ancho; fp2 es la varianza de un
 // píxel de salida, que evita el moiré cuando hay pocas filas por línea.
-float3 beam(float2 suv, float row, float fp2)
+float3 beam(float2 pic, float row, float fp2)
 {
 	float inside = step(0.0, row) * step(row, scan_lines - 1.0);
-	float3 c = picture.SampleLevel(def_sampler, float2(suv.x, (row + 0.5) / scan_lines), 0.0).rgb * inside;
-	float dist = suv.y * scan_lines - (row + 0.5);
+	float3 c = picture.SampleLevel(def_sampler, float2(pic.x, (row + 0.5) / scan_lines), 0.0).rgb * inside;
+	float dist = pic.y * scan_lines - (row + 0.5);
 	float3 sigma = 0.2 + 0.32 * beam_bloom * sqrt(saturate(c));
 	float3 v = sigma * sigma + fp2;
 	float3 spot = exp(-0.5 * dist * dist / v) / sqrt(6.2831853 * v);
@@ -113,11 +114,17 @@ float wire(float y, float at)
 
 float4 PSTube(VertData v_in) : TARGET
 {
-	float2 suv = to_screen(v_in.uv);
+	// Pantalla 4:3 dentro de una fuente más ancha: suv recorre la pantalla y pic, la imagen
+	float aspect = uv_size.x / uv_size.y;
+	float wide = 1.0;
+	if (screen_43 > 0.5)
+		wide = min(1.0, 4.0 / 3.0 / aspect);
+	float2 suv = to_screen(float2((v_in.uv.x - 0.5) / wide + 0.5, v_in.uv.y));
+	float2 pic = float2((suv.x - 0.5) * wide + 0.5, suv.y);
 
 	// Pantalla con esquinas redondeadas, en unidades del alto
-	float aspect = uv_size.x / uv_size.y;
-	float2 q = abs(suv - 0.5) * float2(aspect, 1.0) - (float2(aspect, 1.0) * 0.5 - corner);
+	float2 frame = float2(aspect * wide, 1.0);
+	float2 q = abs(suv - 0.5) * frame - (frame * 0.5 - corner);
 	float sd = length(max(q, float2(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - corner;
 	float mask = saturate(0.5 - sd * uv_size.y);
 
@@ -125,7 +132,7 @@ float4 PSTube(VertData v_in) : TARGET
 	float row = floor(suv.y * scan_lines);
 	float fp = scan_lines / uv_size.y;
 	float fp2 = fp * fp / 12.0;
-	float3 c = beam(suv, row - 1.0, fp2) + beam(suv, row, fp2) + beam(suv, row + 1.0, fp2);
+	float3 c = beam(pic, row - 1.0, fp2) + beam(pic, row, fp2) + beam(pic, row + 1.0, fp2);
 	c *= brightness;
 
 	// Rejilla: en las zonas claras el fósforo se satura y las franjas se notan menos
@@ -141,7 +148,7 @@ float4 PSTube(VertData v_in) : TARGET
 	c *= 1.0 - wire_strength * saturate(w);
 
 	// Resplandor: parte de la luz se dispersa en el vidrio
-	float3 g = glow.SampleLevel(def_sampler, suv, 0.0).rgb * brightness;
+	float3 g = glow.SampleLevel(def_sampler, pic, 0.0).rgb * brightness;
 	c = lerp(c, g, glow_strength * 0.5);
 
 	// Lo que pasa de blanco se reparte entre los tres canales
@@ -153,7 +160,7 @@ float4 PSTube(VertData v_in) : TARGET
 	c *= 1.0 - vignette * 0.6 * edge * edge;
 	c += glass * (1.0 - 0.5 * suv.y);
 
-	float a = image.SampleLevel(def_sampler, suv, 0.0).a;
+	float a = image.SampleLevel(def_sampler, pic, 0.0).a;
 	if (outside > 0.5)
 		return float4(linear_to_srgb(c), a * mask);
 	return float4(linear_to_srgb(c * mask), a);

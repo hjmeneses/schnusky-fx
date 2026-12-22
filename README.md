@@ -6,9 +6,10 @@
 
 Plugin nativo para OBS Studio que ejecuta efectos multipase empaquetados como *packs*. Un pack es una carpeta con un `pack.json` y sus `.effect`; el plugin genera la interfaz, encadena los pases y **recarga en caliente** al guardar cambios. Agregar un efecto nuevo no requiere recompilar.
 
-Incluye dos packs:
+Incluye tres packs:
 
 - **Schnusky Optical Bokeh**: simulador de lente con diafragma de N hojas, curvatura, swirl tipo Petzval, cat's eye, anamórfico, espejo catadióptrico, aberración esférica, anillos de cebolla, aberración cromática y aperturas PNG. Trae 8 presets.
+- **Tele de tubo**: cinescopio con rejilla de apertura, pantalla cilíndrica, hilos tensores y líneas que engordan con el brillo. Trae 7 presets: tres Trinitron, monitor de estudio, tele de los 60 y fósforo verde o ámbar.
 - **Halación de película**: pack de ejemplo corto, para usarlo como plantilla.
 
 <img src="docs/obs-capture.png" alt="Captura de OBS: a la izquierda, puntos de luz convertidos en discos de bokeh de 9 hojas; a la derecha, halación roja alrededor de las luces y del texto" width="900">
@@ -178,6 +179,14 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 
 ---
 
+## Notas de Tele de tubo
+
+- Seis pases: **líneas** (un solo color por línea de barrido), **ancho de banda** (definición horizontal), tres de **resplandor** a 1/4 de resolución y **tubo** (curva, haz, rejilla, hilos y vidrio).
+- **Rejilla de apertura:** franjas RGB verticales y continuas, como en las Trinitron. Su promedio es 1, así que no oscurecen la imagen.
+- **Para transmitir**, usa tríos de 6 px o más (preset *Trinitron para transmitir*). Con x264 a 6 Mbps y 1080p, las franjas de 3 px conservaron el 20 % de su color y las de 6 px, el 92 %.
+- **Presets:** cambian todos los controles menos *Fuera de la pantalla*. Los de un solo color no usan rejilla, porque esos tubos no la tenían.
+- **Costo:** 1.2 ms por cuadro a 1080p en una GTX 1650 Ti.
+
 ## Notas de Optical Bokeh
 
 - Corre a media resolución en seis pases: **prefiltro** (lee la fuente a su tamaño original, reconstruye las altas luces en cada lectura y calcula el CoC), dos **reducciones** (1/4 y 1/8 de resolución), **bokeh** (gather con kernel de diafragma), **limpieza** (promedia el ruido del gather) y **composición** (mezcla según el CoC y regresa a sRGB).
@@ -198,7 +207,7 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 Siguiendo las [directrices de recursos de OBS](https://obsproject.com/forum/resources/) y la [política de IA de OBS Studio](https://github.com/obsproject/obs-studio/blob/master/CONTRIBUTING.md#aimachine-learning-policy):
 
 - **Asistencia de IA:** Este plugin se desarrolló con apoyo de asistentes de programación de IA para el motor de packs en C, los shaders de los packs, los scripts de simulación, el CI multiplataforma y la documentación, bajo dirección, revisión y pruebas del autor.
-- **Verificación y pruebas:** Compilado en CI para Windows, macOS y Ubuntu, y probado en vivo en OBS Studio 33 en Windows (los dos packs, apertura de hojas y apertura PNG). Los paquetes de macOS y Linux salen del mismo código sin pruebas en hardware.
+- **Verificación y pruebas:** Compilado en CI para Windows, macOS y Ubuntu, y probado en vivo en OBS Studio 33 en Windows (Optical Bokeh con apertura de hojas y PNG, y Halación de película; Tele de tubo se revisó dibujando fotos con el plugin fuera de OBS). Los paquetes de macOS y Linux salen del mismo código sin pruebas en hardware.
 
 ## Licencia
 
@@ -210,9 +219,10 @@ GPL-2.0-or-later, igual que libobs.
 
 A native OBS Studio plugin that runs multi-pass effects packaged as *packs*. A pack is a folder with a `pack.json` and its `.effect` files; the plugin builds the UI, chains the passes and **hot-reloads** when you save changes. Adding a new effect does not require recompiling.
 
-It ships with two packs:
+It ships with three packs:
 
 - **Schnusky Optical Bokeh**: a lens simulator with an N-blade aperture, blade curvature, Petzval-style swirl, cat's eye, anamorphic squeeze, catadioptric mirror, spherical aberration, onion rings, chromatic aberration and PNG apertures. It includes 8 presets.
+- **CRT television**: an aperture-grille tube with a cylindrical screen, damper wires and scanlines that widen with brightness. It includes 7 presets: three Trinitrons, a studio monitor, a 60s TV set and green or amber phosphor.
 - **Film halation**: a short example pack, meant to be used as a template.
 
 <img src="docs/obs-capture.png" alt="OBS capture: on the left, points of light turned into 9-blade bokeh discs; on the right, red halation around the lights and the text" width="900">
@@ -370,6 +380,14 @@ OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work 
 - Loops need a constant bound; for a dynamic bound use `if (i >= n) break;`.
 - Do not name variables `sample`, `input`, `output`, `half`, `filter` or `texture`.
 
+### CRT television notes
+
+- Six passes: **lines** (a single color per scanline), **bandwidth** (horizontal detail), three **glow** passes at 1/4 resolution and **tube** (curve, beam, grille, wires and glass).
+- **Aperture grille:** continuous vertical RGB stripes, as in Trinitron sets. They average to 1, so they do not darken the picture.
+- **When streaming**, use triads of 6 px or more (*Trinitron for streaming* preset). With x264 at 6 Mbps and 1080p, 3 px stripes kept 20% of their color and 6 px stripes kept 92%.
+- **Presets** change every control except *Outside the screen*. The single-color ones use no grille, because those tubes had none.
+- **Cost:** 1.2 ms per frame at 1080p on a GTX 1650 Ti.
+
 ### Optical Bokeh notes
 
 - It runs at half resolution in six passes: **prefilter** (reads the source at its original size, rebuilds highlights on each read and computes the CoC), two **downsamples** (1/4 and 1/8 resolution), **bokeh** (gather with an aperture kernel), **cleanup** (averages the gather noise) and **composite** (blends by CoC and goes back to sRGB).
@@ -390,7 +408,7 @@ OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work 
 In compliance with the [OBS Project Resource Guidelines](https://obsproject.com/forum/resources/) and the [OBS AI/Machine Learning Policy](https://github.com/obsproject/obs-studio/blob/master/CONTRIBUTING.md#aimachine-learning-policy):
 
 - **AI Assistance:** This plugin was developed with the assistance of AI coding tools for the C pack engine, the pack shaders, the simulation scripts, cross-platform CI, and documentation, under the author's direction, review, and testing.
-- **Verification & Testing:** Built in CI for Windows, macOS, and Ubuntu, and tested live in OBS Studio 33 on Windows (both packs, blade aperture and PNG aperture). The macOS and Linux packages are built from the same code and untested on hardware.
+- **Verification & Testing:** Built in CI for Windows, macOS, and Ubuntu, and tested live in OBS Studio 33 on Windows (Optical Bokeh with blade and PNG apertures, and Film halation; CRT television was checked by rendering photos with the plugin outside OBS). The macOS and Linux packages are built from the same code and untested on hardware.
 
 ## License
 

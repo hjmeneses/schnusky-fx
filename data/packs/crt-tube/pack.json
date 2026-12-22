@@ -44,6 +44,11 @@
       "label": { "es-MX": "Intensidad de los hilos", "en-US": "Wire strength" },
       "group": { "es-MX": "Rejilla", "en-US": "Grille" } },
 
+    { "id": "screen_43", "type": "bool", "default": false,
+      "label": { "es-MX": "Pantalla 4:3", "en-US": "4:3 screen" },
+      "group": { "es-MX": "Pantalla", "en-US": "Screen" },
+      "tooltip": { "es-MX": "Recorta los lados de una fuente panorámica para que la tele tenga la forma de antes.",
+                   "en-US": "Crops the sides of a widescreen source so the set has the old shape." } },
     { "id": "curve_x", "type": "float", "min": 0, "max": 1, "default": 0.35,
       "label": { "es-MX": "Curva a lo ancho", "en-US": "Horizontal curve" },
       "group": { "es-MX": "Pantalla", "en-US": "Screen" } },
@@ -72,6 +77,14 @@
     { "id": "saturation", "type": "float", "min": 0, "max": 2, "default": 1.15,
       "label": { "es-MX": "Saturación", "en-US": "Saturation" },
       "group": { "es-MX": "Luz y color", "en-US": "Light and color" } },
+    { "id": "mono", "type": "float", "min": 0, "max": 1, "default": 0,
+      "label": { "es-MX": "Un solo color", "en-US": "Single color" },
+      "group": { "es-MX": "Luz y color", "en-US": "Light and color" },
+      "tooltip": { "es-MX": "1 = tele en blanco y negro o monitor de un color. Baja a 0 la intensidad de la rejilla: esos tubos no la tenían.",
+                   "en-US": "1 = black-and-white set or single-color monitor. Set the grille strength to 0: those tubes had none." } },
+    { "id": "phosphor", "type": "color", "default": "#FFFFFF",
+      "label": { "es-MX": "Color del fósforo", "en-US": "Phosphor color" },
+      "group": { "es-MX": "Luz y color", "en-US": "Light and color" } },
     { "id": "glow_strength", "type": "float", "min": 0, "max": 1, "default": 0.25,
       "label": { "es-MX": "Resplandor del vidrio", "en-US": "Glass glow" },
       "group": { "es-MX": "Luz y color", "en-US": "Light and color" } },
@@ -88,5 +101,21 @@
     { "effect": "glow.effect", "technique": "BlurH", "output": "wide", "scale": 0.25, "inputs": { "image": "small" } },
     { "effect": "glow.effect", "technique": "BlurV", "output": "glow", "scale": 0.25, "inputs": { "image": "wide" } },
     { "effect": "tube.effect", "inputs": { "image": "source", "picture": "picture", "glow": "glow" } }
+  ],
+  "presets": [
+    { "name": { "es-MX": "Trinitron 90s (4:3)", "en-US": "90s Trinitron (4:3)" },
+      "values": { "scan_lines": 240, "scan_strength": 0.55, "beam_bloom": 0.7, "h_res": 800, "grille_pitch": 3, "grille_strength": 0.5, "wires": 2, "wire_strength": 0.4, "screen_43": true, "curve_x": 0.35, "curve_y": 0, "corner": 0.04, "vignette": 0.25, "brightness": 1.1, "saturation": 1.15, "mono": 0, "phosphor": 4294967295, "glow_strength": 0.25, "glass": 0.006 } },
+    { "name": { "es-MX": "Trinitron panorámica", "en-US": "Widescreen Trinitron" },
+      "values": { "scan_lines": 240, "scan_strength": 0.55, "beam_bloom": 0.7, "h_res": 800, "grille_pitch": 3, "grille_strength": 0.5, "wires": 2, "wire_strength": 0.4, "screen_43": false, "curve_x": 0.35, "curve_y": 0, "corner": 0.04, "vignette": 0.25, "brightness": 1.1, "saturation": 1.15, "mono": 0, "phosphor": 4294967295, "glow_strength": 0.25, "glass": 0.006 } },
+    { "name": { "es-MX": "Trinitron para transmitir", "en-US": "Trinitron for streaming" },
+      "values": { "scan_lines": 240, "scan_strength": 0.55, "beam_bloom": 0.7, "h_res": 800, "grille_pitch": 6, "grille_strength": 0.5, "wires": 2, "wire_strength": 0.4, "screen_43": false, "curve_x": 0.35, "curve_y": 0, "corner": 0.04, "vignette": 0.25, "brightness": 1.1, "saturation": 1.15, "mono": 0, "phosphor": 4294967295, "glow_strength": 0.25, "glass": 0.006 } },
+    { "name": { "es-MX": "Monitor de estudio", "en-US": "Studio monitor" },
+      "values": { "scan_lines": 240, "scan_strength": 0.9, "beam_bloom": 0.45, "h_res": 1200, "grille_pitch": 3, "grille_strength": 0.45, "wires": 1, "wire_strength": 0.35, "screen_43": true, "curve_x": 0.2, "curve_y": 0, "corner": 0.03, "vignette": 0.1, "brightness": 1.15, "saturation": 1.05, "mono": 0, "phosphor": 4294967295, "glow_strength": 0.12, "glass": 0.004 } },
+    { "name": { "es-MX": "Tele de los 60", "en-US": "60s TV set" },
+      "values": { "scan_lines": 240, "scan_strength": 0.4, "beam_bloom": 0.9, "h_res": 380, "grille_pitch": 3, "grille_strength": 0, "wires": 0, "wire_strength": 0, "screen_43": true, "curve_x": 0.6, "curve_y": 0.6, "corner": 0.16, "vignette": 0.6, "brightness": 1.1, "saturation": 1, "mono": 1, "phosphor": 4294962404, "glow_strength": 0.5, "glass": 0.015 } },
+    { "name": { "es-MX": "Fósforo verde", "en-US": "Green phosphor" },
+      "values": { "scan_lines": 360, "scan_strength": 0.7, "beam_bloom": 0.4, "h_res": 1000, "grille_pitch": 3, "grille_strength": 0, "wires": 0, "wire_strength": 0, "screen_43": false, "curve_x": 0.35, "curve_y": 0.35, "corner": 0.06, "vignette": 0.3, "brightness": 1.25, "saturation": 1, "mono": 1, "phosphor": 4286250813, "glow_strength": 0.35, "glass": 0.006 } },
+    { "name": { "es-MX": "Fósforo ámbar", "en-US": "Amber phosphor" },
+      "values": { "scan_lines": 360, "scan_strength": 0.7, "beam_bloom": 0.4, "h_res": 1000, "grille_pitch": 3, "grille_strength": 0, "wires": 0, "wire_strength": 0, "screen_43": false, "curve_x": 0.35, "curve_y": 0.35, "corner": 0.06, "vignette": 0.3, "brightness": 1.4, "saturation": 1, "mono": 1, "phosphor": 4280923391, "glow_strength": 0.35, "glass": 0.006 } }
   ]
 }

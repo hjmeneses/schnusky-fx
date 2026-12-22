@@ -5,6 +5,8 @@ uniform float2 uv_size;
 uniform float scan_lines;
 uniform float h_res;
 uniform float saturation;
+uniform float mono;
+uniform float4 phosphor;
 
 uniform float4x4 ViewProj;
 
@@ -46,7 +48,8 @@ float4 PSLines(VertData v_in) : TARGET
 	}
 	float3 c = acc / 6.0;
 	float l = dot(c, float3(0.2126, 0.7152, 0.0722));
-	return float4(max(lerp(float3(l, l, l), c, saturation), float3(0.0, 0.0, 0.0)), 1.0);
+	c = max(lerp(float3(l, l, l), c, saturation), float3(0.0, 0.0, 0.0));
+	return float4(lerp(c, l * srgb_to_linear(phosphor.rgb), mono), 1.0);
 }
 
 // Ancho de banda: gaussiana horizontal de media columna
