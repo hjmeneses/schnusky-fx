@@ -1,13 +1,17 @@
-// Tele de tubo — pase 6: el tubo. Curva la pantalla, dibuja el haz línea por línea, lo pasa por la rejilla
-// de apertura y agrega hilos, resplandor y vidrio.
+// Tele de tubo — pase 8: el tubo. Pasa la luz por la rejilla de apertura y agrega hilos, resplandor y vidrio.
 uniform texture2d image;
-uniform texture2d picture;
+uniform texture2d light;
+uniform float light_valid;
+uniform texture2d ghost;
+uniform float ghost_valid;
 uniform texture2d glow;
+uniform float glow_valid;
 uniform float2 uv_size;
 
+uniform float power;
+uniform float power_time;
+uniform float afterglow;
 uniform float scan_lines;
-uniform float scan_strength;
-uniform float beam_bloom;
 uniform float grille_pitch;
 uniform float grille_strength;
 uniform float wires;
@@ -69,20 +73,6 @@ float2 to_screen(float2 uv)
 	float s = bulge(p, k);
 	float2 edge = float2(bulge(float2(1.0, 0.0), k), bulge(float2(0.0, 1.0), k));
 	return p * s / edge * 0.5 + 0.5;
-}
-
-// Un renglón del haz en la distancia dist (en líneas). Más luz = haz más ancho; fp2 es la varianza de un
-// píxel de salida, que evita el moiré cuando hay pocas filas por línea.
-float3 beam(float2 pic, float row, float fp2)
-{
-	float inside = step(0.0, row) * step(row, scan_lines - 1.0);
-	float3 c = picture.SampleLevel(def_sampler, float2(pic.x, (row + 0.5) / scan_lines), 0.0).rgb * inside;
-	float dist = pic.y * scan_lines - (row + 0.5);
-	float3 sigma = 0.2 + 0.32 * beam_bloom * sqrt(saturate(c));
-	float3 v = sigma * sigma + fp2;
-	float3 spot = exp(-0.5 * dist * dist / v) / sqrt(6.2831853 * v);
-	float flat_w = saturate(1.0 - abs(dist));
-	return c * lerp(float3(flat_w, flat_w, flat_w), spot, scan_strength);
 }
 
 // Integral de una franja periódica de ancho duty: da la cobertura exacta de cada píxel
@@ -150,11 +140,13 @@ float4 PSTube(VertData v_in) : TARGET
 	float sd = length(max(q, float2(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - corner;
 	float mask = saturate(0.5 - sd * uv_size.y);
 
-	// Haz: la línea más cercana y sus dos vecinas
-	float row = floor(suv.y * scan_lines);
-	float fp = scan_lines / uv_size.y;
-	float fp2 = fp * fp / 12.0;
-	float3 c = beam(pic, row - 1.0, fp2) + beam(pic, row, fp2) + beam(pic, row + 1.0, fp2);
+	// Con la tele apagada el motor ya no dibuja la luz ni el resplandor
+	float3 c = light.SampleLevel(def_sampler, v_in.uv, 0.0).rgb * light_valid;
+	if (power < 0.5) {
+		// Sin haz solo queda el fósforo: baja de golpe y la cola tarda un par de segundos
+		float3 g0 = ghost.SampleLevel(def_sampler, v_in.uv, 0.0).rgb * ghost_valid;
+		c += g0 * afterglow * (0.12 + 0.5 * exp(-power_time * 14.0));
+	}
 	c *= brightness;
 
 	// Rejilla: en las zonas claras el fósforo se satura y las franjas se notan menos
@@ -170,7 +162,7 @@ float4 PSTube(VertData v_in) : TARGET
 	c *= 1.0 - wire_strength * saturate(w);
 
 	// Resplandor: parte de la luz se dispersa en el vidrio
-	float3 g = glow.SampleLevel(def_sampler, pic, 0.0).rgb * brightness;
+	float3 g = glow.SampleLevel(def_sampler, v_in.uv, 0.0).rgb * glow_valid * brightness;
 	c = lerp(c, g, glow_strength * 0.5);
 	c *= mains(suv.y);
 

@@ -1,0 +1,51 @@
+// Tele de tubo — pase 4: fósforo lento. Se carga con lo que lleva rato en pantalla, así que al apagar queda
+// la última imagen y no las huellas del barrido encogiéndose. A media resolución: es un brillo difuso.
+uniform texture2d image;
+uniform texture2d before;
+uniform float before_valid;
+uniform float frame_time;
+uniform float power;
+uniform float mono;
+
+uniform float4x4 ViewProj;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 PSAfterglow(VertData v_in) : TARGET
+{
+	float3 c = min(image.SampleLevel(def_sampler, v_in.uv, 0.0).rgb, float3(40.0, 40.0, 40.0));
+	float3 last = before.SampleLevel(def_sampler, v_in.uv, 0.0).rgb * before_valid;
+	float dt = min(frame_time, 0.25);
+	if (power > 0.5)
+		return float4(lerp(last, c, 1.0 - exp(-5.0 * dt)), 1.0);
+
+	// Apagada: el rojo se va primero y el verde al final. La línea y el punto alcanzan a dejar un rastro.
+	float3 fade = lerp(float3(1.9, 1.15, 1.4), float3(1.15, 1.15, 1.15), mono);
+	return float4(last * exp(-fade * dt) + c * 0.35 * dt, 1.0);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSAfterglow(v_in);
+	}
+}

@@ -1,0 +1,169 @@
+// Tele de tubo — pase 3: la luz en la pantalla. Curva la imagen, dibuja el haz línea por línea, lo encoge o
+// lo abre al apagar y encender, y le suma lo que el fósforo todavía brilla del cuadro anterior.
+uniform texture2d picture;
+uniform texture2d before;
+uniform float before_valid;
+uniform float2 uv_size;
+uniform float frame_time;
+
+uniform float power;
+uniform float power_time;
+uniform float power_before;
+uniform float power_speed;
+uniform float persistence;
+uniform float mono;
+uniform float scan_lines;
+uniform float scan_strength;
+uniform float beam_bloom;
+uniform float screen_43;
+uniform float curve_x;
+uniform float curve_y;
+
+uniform float4x4 ViewProj;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+// Vidrio abombado visto de frente: rayo contra un paraboloide. Con ky = 0 es un cilindro: las verticales
+// quedan rectas y las horizontales se arquean.
+float bulge(float2 p, float2 k)
+{
+	float a = dot(k, p * p);
+	return 2.0 / (1.0 + sqrt(max(1.0 - 4.0 * a, 0.0)));
+}
+
+float2 to_screen(float2 uv)
+{
+	float2 k = float2(curve_x, curve_y) * 0.12;
+	float2 p = uv * 2.0 - 1.0;
+	float s = bulge(p, k);
+	float2 edge = float2(bulge(float2(1.0, 0.0), k), bulge(float2(0.0, 1.0), k));
+	return p * s / edge * 0.5 + 0.5;
+}
+
+// Un renglón del haz. Más luz = haz más ancho; fp2 es la varianza de un píxel de salida, que evita el moiré
+// cuando hay pocas filas por línea.
+float3 beam(float2 pic, float row, float fp2)
+{
+	float inside = step(0.0, row) * step(row, scan_lines - 1.0);
+	float3 c = picture.SampleLevel(def_sampler, float2(pic.x, (row + 0.5) / scan_lines), 0.0).rgb * inside;
+	float dist = pic.y * scan_lines - (row + 0.5);
+	float3 sigma = 0.2 + 0.32 * beam_bloom * sqrt(saturate(c));
+	float3 v = sigma * sigma + fp2;
+	float3 spot = exp(-0.5 * dist * dist / v) / sqrt(6.2831853 * v);
+	float flat_w = saturate(1.0 - abs(dist));
+	return c * lerp(float3(flat_w, flat_w, flat_w), spot, scan_strength);
+}
+
+// Luz del cañón mientras se calienta; t en segundos desde que se encendió
+float warmth(float t)
+{
+	float w = smoothstep(0.05, 1.5, t);
+	return lerp(0.05 * smoothstep(0.02, 0.1, t), 1.0, w * sqrt(w));
+}
+
+// Estado del barrido: ancho y alto de la imagen en la pantalla, y cuánta luz da el cañón
+float3 deflection()
+{
+	float t = power_time / max(power_speed, 0.05);
+	if (power > 0.5) {
+		// Encender: primero se abre la línea; con poco voltaje la imagen sale oscura y algo grande, y se acomoda
+		float open = smoothstep(0.08, 0.36, t);
+		float zoom = 1.0 + 0.09 * exp(-3.2 * t);
+		return float3(zoom, max(open * open, 0.004) * zoom, warmth(t));
+	}
+	// Apagar: se va el barrido vertical (línea), luego el horizontal (punto), y el punto se consume
+	float v = 1.0 - smoothstep(0.0, 0.16, t);
+	float h = 1.0 - smoothstep(0.12, 0.46, t);
+	// Si se apaga a medio encender, sigue desde la luz que llevaba: sin destello
+	float from = warmth(power_before / max(power_speed, 0.05));
+	return float3(max(h * h, 0.004), max(v * v, 0.004), from * exp(-5.0 * max(t - 0.46, 0.0)));
+}
+
+// Franja de medio ancho half_w con el borde difuminado por el haz. En los dos ejes a la vez, y ya encogida,
+// da un punto redondo.
+float cover(float dist, float half_w, float spot)
+{
+	float k = 2.2 / spot;
+	return 0.5 * (tanh(clamp((half_w - dist) * k, -9.0, 9.0)) + tanh(clamp((half_w + dist) * k, -9.0, 9.0)));
+}
+
+float4 PSBeam(VertData v_in) : TARGET
+{
+	// Pantalla 4:3 dentro de una fuente más ancha: suv recorre la pantalla y pic, la imagen
+	float aspect = uv_size.x / uv_size.y;
+	float wide = 1.0;
+	if (screen_43 > 0.5)
+		wide = min(1.0, 4.0 / 3.0 / aspect);
+	float2 suv = to_screen(float2((v_in.uv.x - 0.5) / wide + 0.5, v_in.uv.y));
+
+	float3 scan = deflection();
+	float2 at = (suv - 0.5) / scan.xy + 0.5;
+	float2 pic = float2((at.x - 0.5) * wide + 0.5, at.y);
+
+	// Haz: la línea más cercana y sus dos vecinas
+	float row = floor(at.y * scan_lines);
+	float fp = scan_lines / uv_size.y / scan.y;
+	float fp2 = fp * fp / 12.0;
+	float3 c = beam(pic, row - 1.0, fp2) + beam(pic, row, fp2) + beam(pic, row + 1.0, fp2);
+
+	if (min(scan.x, scan.y) < 0.999) {
+		// Imagen encogida: cada píxel junta muchas líneas y columnas, que se promedian
+		// Sin barrido el haz se desenfoca: el punto sale más grande y se encoge al consumirse
+		float dot_size = 0.003 + 0.009 * (1.0 - scan.x) * (0.3 + 0.7 * scan.z) * step(scan.x, 0.9999);
+		float2 spot = float2(dot_size / (aspect * wide), dot_size);
+		float2 area = min(spot / scan.xy, float2(1.0, 1.0));
+		area.x = max(area.x, 0.08 * (1.0 - smoothstep(0.004, 0.1, scan.y))); // la línea, pareja
+		float3 acc = float3(0.0, 0.0, 0.0);
+		for (int i = 0; i < 16; i++) {
+			float fi = float(i);
+			float2 o = float2(frac(fi * 0.618034 + 0.5), (fi + 0.5) / 16.0) - 0.5;
+			float2 s = saturate(at + o * area);
+			acc += picture.SampleLevel(def_sampler, float2((s.x - 0.5) * wide + 0.5, s.y), 0.0).rgb;
+		}
+		c = lerp(acc / 16.0, c, smoothstep(0.5, 0.95, scan.y));
+
+		// La misma corriente en menos área brilla más, aunque el voltaje ya va cayendo
+		float2 q = abs(suv - 0.5);
+		float2 size = max(scan.xy, spot);
+		c *= cover(q.x, size.x * 0.5, spot.x) * cover(q.y, size.y * 0.5, spot.y);
+		c *= pow(abs(size.y), -0.55) * pow(abs(size.x), -0.45);
+	}
+	c *= scan.z;
+
+	// Fósforo rápido: lo más brillante se apaga antes y lo tenue tarda un poco (I' = -k I²)
+	float3 last = before.SampleLevel(def_sampler, v_in.uv, 0.0).rgb * before_valid;
+	// Al apagar se acorta: si no, cada imagen encogida dejaría su huella. La cola la pone el fósforo lento.
+	float keep = persistence * lerp(0.35, 1.0, step(0.5, power));
+	float rate = 40.0 / max(keep * keep, 0.0004);
+	float3 tint = lerp(float3(1.6, 1.0, 1.15), float3(1.0, 1.0, 1.0), mono);
+	float peak = max(last.r, max(last.g, last.b)); // de un solo color: los tres canales al mismo ritmo
+	last = last / (1.0 + lerp(last, float3(peak, peak, peak), mono) * tint * rate * frame_time) * exp(-2.5 * frame_time);
+
+	return float4(min(max(c, last), float3(400.0, 400.0, 400.0)), 1.0);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBeam(v_in);
+	}
+}

@@ -1,4 +1,4 @@
-// Tele de tubo — pases 3 a 5: el resplandor. La luz que se dispersa dentro del vidrio, a un cuarto de tamaño.
+// Tele de tubo — pases 5 a 7: el resplandor. La luz que se dispersa dentro del vidrio, a un cuarto de tamaño.
 uniform texture2d image;
 uniform float2 image_texel;
 uniform float2 uv_size;

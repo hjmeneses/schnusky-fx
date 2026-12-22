@@ -10,7 +10,7 @@
 
 static const char *type_name(enum fx_param_type t)
 {
-	static const char *names[] = {"float", "int", "bool", "color", "list", "source", "image"};
+	static const char *names[] = {"float", "int", "bool", "color", "list", "source", "image", "switch"};
 	return names[t];
 }
 

@@ -9,7 +9,7 @@ Plugin nativo para OBS Studio que ejecuta efectos multipase empaquetados como *p
 Incluye tres packs:
 
 - **Schnusky Optical Bokeh**: simulador de lente con diafragma de N hojas, curvatura, swirl tipo Petzval, cat's eye, anamórfico, espejo catadióptrico, aberración esférica, anillos de cebolla, aberración cromática y aperturas PNG. Trae 8 presets.
-- **Tele de tubo**: cinescopio con rejilla de apertura, pantalla cilíndrica, hilos tensores y líneas que engordan con el brillo. Trae 7 presets: tres Trinitron, monitor de estudio, tele de los 60 y fósforo verde o ámbar.
+- **Tele de tubo**: cinescopio con rejilla de apertura, pantalla cilíndrica, hilos tensores y líneas que engordan con el brillo. Trae 7 presets: tres Trinitron, monitor de estudio, tele de los 60 y fósforo verde o ámbar. Se enciende y se apaga con un atajo.
 - **Halación de película**: pack de ejemplo corto, para usarlo como plantilla.
 
 <img src="docs/obs-capture.png" alt="Captura de OBS: a la izquierda, puntos de luz convertidos en discos de bokeh de 9 hojas; a la derecha, halación roja alrededor de las luces y del texto" width="900">
@@ -137,6 +137,7 @@ mi-efecto/
 | `float` | slider | `float` |
 | `int` | slider entero | `float` o `int` (el motor detecta cuál) |
 | `bool` | checkbox | `float` (0/1) o `bool` |
+| `switch` | checkbox con atajo de teclado; solo el primero de cada pack tiene atajo | `float` (0/1), más `<id>_time` y `<id>_before` |
 | `list` | combo; `options: [{label, value}]` | `float` o `int` |
 | `color` | selector con alfa; `"#RRGGBB"` o `"#AARRGGBB"` | `float4` o `float3` |
 | `source` | lista de fuentes y escenas de OBS | `texture2d` |
@@ -144,10 +145,13 @@ mi-efecto/
 
 Cualquier texto (`name`, `label`, `group`, `tooltip`, `description`, `options[].label`, `presets[].name`) acepta un string o un objeto por idioma. Si falta el idioma de OBS, el motor usa el mismo idioma de otra región, luego `en-US` y al final el primero que encuentre.
 
+Un `switch` admite además `hotkey` (el texto del atajo) y `settle`: los segundos que, ya apagado, tarda el motor en dejar de dibujar los pases anteriores al último. El atajo aparece en la fuente que tiene el filtro, y el estado se guarda con la colección.
+
 **Pases:**
 
 - Cada pase dibuja a una textura llamada `output`. El **último** pase dibuja directamente en la salida del filtro, así que su `output` y `scale` se ignoran.
 - `inputs` asocia cada `uniform texture2d` con `"source"` (la fuente sin procesar, a la resolución de proceso), `"source_full"` (la fuente a su tamaño original, para leerla con una huella propia) o con el `output` de un pase anterior. Si lo omites, `image` recibe el pase anterior.
+- `"prev:<output>"` en `inputs` da lo que ese pase dibujó en el cuadro anterior, aunque sea el mismo pase o uno posterior (el último no se puede leer). Sirve para estelas y persistencia. En el primer cuadro no existe: revisa `<tex>_valid`.
 - `scale`: de 0.05 a 4, relativo al tamaño de la fuente.
 - `format`: `rgba16f` (el default, admite valores mayores a 1), `rgba32f`, `rgba8` o `r16f`.
 - `technique`: por defecto `Draw`.
@@ -161,6 +165,8 @@ El motor llena estos uniforms si el `.effect` los declara:
 | `uv_size`, `uv_pixel_interval` | tamaño del pase actual y su inverso |
 | `source_size` | tamaño de la fuente original |
 | `elapsed_time` | segundos desde que se creó el filtro |
+| `frame_time` | segundos desde el cuadro anterior |
+| `<switch>_time`, `<switch>_before` | segundos desde que cambió el interruptor, y los que duró el estado anterior |
 | `<tex>_texel`, `<tex>_size` | para cada textura enlazada (entradas y parámetros `source`/`image`) |
 | `<tex>_valid` | `1.0` si la textura opcional existe y `0.0` si no |
 
@@ -185,12 +191,13 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 
 *Presets Trinitron 90s (4:3), Tele de los 60, Trinitron panorámica y Fósforo ámbar, dibujados con el plugin fuera de OBS. Imagen original generada con Gemini.*
 
-- Seis pases: **líneas** (un solo color por línea de barrido), **ancho de banda** (definición horizontal), tres de **resplandor** a 1/4 de resolución y **tubo** (curva, haz, rejilla, hilos y vidrio).
+- Ocho pases: **líneas** (un solo color por línea de barrido), **ancho de banda** (definición horizontal), **haz** (curva, líneas y barrido), **fósforo lento** a 1/2 de resolución, tres de **resplandor** a 1/4 y **tubo** (rejilla, hilos y vidrio).
+- **Encendido y apagado:** con la casilla *Encendida* o su atajo (Ajustes → Atajos, en la fuente que tiene el filtro). Al apagar, la imagen se aplasta en una línea y luego en un punto, y el fósforo sigue mostrando la última imagen un par de segundos; el rojo se va primero, por eso termina verdosa. Al encender se abre desde una línea, oscura y algo grande, y se acomoda.
 - **Rejilla de apertura:** franjas RGB verticales y continuas, como en las Trinitron. Su promedio es 1, así que no oscurecen la imagen.
 - **Para transmitir**, usa tríos de 6 px o más (preset *Trinitron para transmitir*). Con x264 a 6 Mbps y 1080p, las franjas de 3 px conservaron el 20 % de su color y las de 6 px, el 92 %.
 - **Movimiento:** grano por línea, temblor de líneas, barra de zumbido (los 60 Hz de la corriente contra los 59.94 del video, una vuelta cada 17 s) y un parpadeo de 3 % como máximo. En 0, la imagen queda quieta.
-- **Presets:** cambian todos los controles menos *Fuera de la pantalla*. Los de un solo color no usan rejilla, porque esos tubos no la tenían.
-- **Costo:** 1.2 ms por cuadro a 1080p en una GTX 1650 Ti.
+- **Presets:** cambian todos los controles menos *Fuera de la pantalla* y *Encendida*. Los de un solo color no usan rejilla, porque esos tubos no la tenían.
+- **Costo:** 1.6 ms por cuadro a 1080p en una GTX 1650 Ti; apagada, 0.4 ms.
 
 ## Notas de Optical Bokeh
 
@@ -227,7 +234,7 @@ A native OBS Studio plugin that runs multi-pass effects packaged as *packs*. A p
 It ships with three packs:
 
 - **Schnusky Optical Bokeh**: a lens simulator with an N-blade aperture, blade curvature, Petzval-style swirl, cat's eye, anamorphic squeeze, catadioptric mirror, spherical aberration, onion rings, chromatic aberration and PNG apertures. It includes 8 presets.
-- **CRT television**: an aperture-grille tube with a cylindrical screen, damper wires and scanlines that widen with brightness. It includes 7 presets: three Trinitrons, a studio monitor, a 60s TV set and green or amber phosphor.
+- **CRT television**: an aperture-grille tube with a cylindrical screen, damper wires and scanlines that widen with brightness. It includes 7 presets: three Trinitrons, a studio monitor, a 60s TV set and green or amber phosphor. It turns on and off with a hotkey.
 - **Film halation**: a short example pack, meant to be used as a template.
 
 <img src="docs/obs-capture.png" alt="OBS capture: on the left, points of light turned into 9-blade bokeh discs; on the right, red halation around the lights and the text" width="900">
@@ -345,6 +352,7 @@ my-effect/
 | `float` | slider | `float` |
 | `int` | integer slider | `float` or `int` (the engine detects which) |
 | `bool` | checkbox | `float` (0/1) or `bool` |
+| `switch` | checkbox with a hotkey; only the first one in a pack gets the hotkey | `float` (0/1), plus `<id>_time` and `<id>_before` |
 | `list` | combo; `options: [{label, value}]` | `float` or `int` |
 | `color` | picker with alpha; `"#RRGGBB"` or `"#AARRGGBB"` | `float4` or `float3` |
 | `source` | list of OBS sources and scenes | `texture2d` |
@@ -352,10 +360,13 @@ my-effect/
 
 Any text (`name`, `label`, `group`, `tooltip`, `description`, `options[].label`, `presets[].name`) accepts a string or an object per language. If OBS's language is missing, the engine uses the same language from another region, then `en-US`, and finally the first one it finds.
 
+A `switch` also takes `hotkey` (the hotkey's text) and `settle`: how many seconds after being switched off the engine stops drawing every pass but the last. The hotkey is listed under the source that has the filter, and its state is saved with the scene collection.
+
 **Passes:**
 
 - Each pass draws to a texture named by `output`. The **last** pass draws straight to the filter's output, so its `output` and `scale` are ignored.
 - `inputs` binds each `uniform texture2d` to `"source"` (the unprocessed source, at processing resolution), `"source_full"` (the source at its original size, to read it with a footprint of your own) or to the `output` of an earlier pass. If you leave it out, `image` gets the previous pass.
+- `"prev:<output>"` in `inputs` gives what that pass drew in the previous frame, even for the same pass or a later one (the last pass cannot be read). Use it for trails and persistence. It does not exist on the first frame: check `<tex>_valid`.
 - `scale`: from 0.05 to 4, relative to the source size.
 - `format`: `rgba16f` (the default, allows values above 1), `rgba32f`, `rgba8` or `r16f`.
 - `technique`: `Draw` by default.
@@ -369,6 +380,8 @@ The engine fills these uniforms if the `.effect` declares them:
 | `uv_size`, `uv_pixel_interval` | size of the current pass and its inverse |
 | `source_size` | size of the original source |
 | `elapsed_time` | seconds since the filter was created |
+| `frame_time` | seconds since the previous frame |
+| `<switch>_time`, `<switch>_before` | seconds since the switch changed, and how long the previous state lasted |
 | `<tex>_texel`, `<tex>_size` | for each bound texture (inputs and `source`/`image` parameters) |
 | `<tex>_valid` | `1.0` if the optional texture exists and `0.0` if not |
 
@@ -391,12 +404,13 @@ OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work 
 
 *Presets 90s Trinitron (4:3), 60s TV set, Widescreen Trinitron and Amber phosphor, rendered with the plugin outside OBS. Original image generated with Gemini.*
 
-- Six passes: **lines** (a single color per scanline), **bandwidth** (horizontal detail), three **glow** passes at 1/4 resolution and **tube** (curve, beam, grille, wires and glass).
+- Eight passes: **lines** (a single color per scanline), **bandwidth** (horizontal detail), **beam** (curve, scanlines and sweep), **slow phosphor** at 1/2 resolution, three **glow** passes at 1/4 and **tube** (grille, wires and glass).
+- **Power on and off:** with the *Powered on* checkbox or its hotkey (Settings → Hotkeys, under the source that has the filter). When it turns off, the picture collapses into a line and then a dot, and the phosphor keeps showing the last picture for a couple of seconds; red goes first, so it ends up greenish. When it turns on, it opens from a line, dark and slightly oversized, and settles.
 - **Aperture grille:** continuous vertical RGB stripes, as in Trinitron sets. They average to 1, so they do not darken the picture.
 - **When streaming**, use triads of 6 px or more (*Trinitron for streaming* preset). With x264 at 6 Mbps and 1080p, 3 px stripes kept 20% of their color and 6 px stripes kept 92%.
 - **Motion:** per-line grain, line jitter, a hum bar (60 Hz mains against 59.94 Hz video, one round every 17 s) and a flicker of 3% at most. At 0 the picture stays still.
-- **Presets** change every control except *Outside the screen*. The single-color ones use no grille, because those tubes had none.
-- **Cost:** 1.2 ms per frame at 1080p on a GTX 1650 Ti.
+- **Presets** change every control except *Outside the screen* and *Powered on*. The single-color ones use no grille, because those tubes had none.
+- **Cost:** 1.6 ms per frame at 1080p on a GTX 1650 Ti; 0.4 ms when off.
 
 ### Optical Bokeh notes
 

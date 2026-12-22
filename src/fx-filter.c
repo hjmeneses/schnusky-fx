@@ -15,6 +15,9 @@
  *   elapsed_time                 segundos desde que se creó el filtro
  *   <tex>_texel, <tex>_size      para cada textura enlazada
  *   <tex>_valid                  1.0 si la textura opcional existe
+ *   frame_time                   segundos desde el cuadro anterior de este filtro
+ *   <interruptor>_time           segundos desde que cambió el interruptor
+ *   <interruptor>_before         segundos que duró el estado anterior
  */
 #include <obs-module.h>
 #include <graphics/image-file.h>
@@ -36,6 +39,8 @@
 #define DEFAULT_PACK "optical-bokeh"
 #define GROUP_PREFIX "grp."
 #define HOT_RELOAD_INTERVAL 0.75f
+/* un interruptor que no ha cambiado desde que se cargó: la animación ya terminó */
+#define SWITCH_SETTLED 1.0e6f
 #define T(s) obs_module_text(s)
 
 struct fx_value {
@@ -43,6 +48,9 @@ struct fx_value {
 	double num;
 	long long color;
 	char *str;
+	float since;  /* interruptor: segundos desde el último cambio */
+	float before; /* interruptor: lo que duró el estado anterior */
+	bool known;   /* interruptor: ya se leyó una vez */
 
 	/* runtime: solo se toca en el hilo de gráficos */
 	obs_weak_source_t *weak;
@@ -75,6 +83,8 @@ struct fx_filter {
 	bool compiled_ok;
 	gs_effect_t **effects;
 	gs_texrender_t **pass_tr;
+	gs_texrender_t **prev_tr; /* cuadro anterior de los pases con keep_prev */
+	bool *drawn, *prev_ok;    /* pass_tr / prev_tr tienen algo dibujado */
 	size_t runtime_passes;
 	gs_texrender_t *src_tr;
 	gs_texrender_t *out_tr;     /* salida reducida, con resolución de proceso */
@@ -85,6 +95,16 @@ struct fx_filter {
 
 	float elapsed;
 	float check_timer;
+
+	/* memoria: avanza una vez por tick aunque OBS dibuje la fuente varias veces */
+	uint64_t tick_id, render_tick;
+	float since_render, frame_time;
+
+	/* atajo del interruptor; se registra en la fuente: OBS carga los filtros como privados */
+	pthread_mutex_t hotkey_lock;
+	obs_weak_source_t *parent;
+	obs_hotkey_id hotkey;
+	char *hotkey_text;
 };
 
 /* ------------------------------------------------------------------------ */
@@ -144,11 +164,18 @@ static void free_runtime(struct fx_filter *f)
 	for (size_t i = 0; i < f->runtime_passes; i++) {
 		gs_effect_destroy(f->effects[i]);
 		gs_texrender_destroy(f->pass_tr[i]);
+		gs_texrender_destroy(f->prev_tr[i]);
 	}
 	bfree(f->effects);
 	bfree(f->pass_tr);
+	bfree(f->prev_tr);
+	bfree(f->drawn);
+	bfree(f->prev_ok);
 	f->effects = NULL;
 	f->pass_tr = NULL;
+	f->prev_tr = NULL;
+	f->drawn = NULL;
+	f->prev_ok = NULL;
 	f->runtime_passes = 0;
 	f->compiled_ok = false;
 }
@@ -180,6 +207,18 @@ static void read_values(struct fx_filter *f, obs_data_t *settings)
 		case FX_BOOL:
 			v->num = obs_data_get_bool(settings, key) ? 1.0 : 0.0;
 			break;
+		case FX_SWITCH: {
+			double on = obs_data_get_bool(settings, key) ? 1.0 : 0.0;
+			if (!v->known) {
+				v->since = v->before = SWITCH_SETTLED;
+			} else if (on != v->num) {
+				v->before = v->since;
+				v->since = 0.0f;
+			}
+			v->known = true;
+			v->num = on;
+			break;
+		}
 		case FX_COLOR:
 			v->color = obs_data_get_int(settings, key);
 			break;
@@ -236,12 +275,101 @@ static void apply_settings(struct fx_filter *f, obs_data_t *settings, bool force
 	}
 }
 
+/* ------------------------------------------------------------------------ */
+/* atajo del interruptor                                                    */
+
+static void switch_hotkey(void *data, obs_hotkey_id id, obs_hotkey_t *hotkey, bool pressed)
+{
+	UNUSED_PARAMETER(id);
+	UNUSED_PARAMETER(hotkey);
+	struct fx_filter *f = data;
+	if (!pressed)
+		return;
+
+	pthread_mutex_lock(&f->lock);
+	const struct fx_param *p = fx_pack_find_switch(f->pack, NULL);
+	char *key = p ? fx_pack_key(f->pack, p->id) : NULL;
+	pthread_mutex_unlock(&f->lock);
+	if (!key)
+		return;
+
+	/* por settings, para que el estado se guarde con la colección y se vea en las propiedades */
+	obs_data_t *settings = obs_source_get_settings(f->context);
+	obs_data_t *change = obs_data_create();
+	obs_data_set_bool(change, key, !obs_data_get_bool(settings, key));
+	obs_source_update(f->context, change);
+	obs_source_update_properties(f->context);
+	obs_data_release(change);
+	obs_data_release(settings);
+	bfree(key);
+}
+
+/* hotkey_lock tomado */
+static void drop_hotkey(struct fx_filter *f)
+{
+	if (f->hotkey != OBS_INVALID_HOTKEY_ID)
+		obs_hotkey_unregister(f->hotkey);
+	f->hotkey = OBS_INVALID_HOTKEY_ID;
+	bfree(f->hotkey_text);
+	f->hotkey_text = NULL;
+}
+
+/* Deja registrado el atajo del pack actual, o ninguno. Se llama sin f->lock: libobs llama a switch_hotkey
+ * con su propio mutex tomado, y pedirlos en el orden contrario trabaría los dos hilos. */
+static void sync_hotkey(struct fx_filter *f)
+{
+	char *text = NULL;
+	pthread_mutex_lock(&f->lock);
+	const struct fx_param *p = fx_pack_find_switch(f->pack, NULL);
+	if (p) {
+		struct dstr d = {0};
+		dstr_printf(&d, "%s: %s", f->pack->name, p->hotkey ? p->hotkey : p->label);
+		text = d.array;
+	}
+	pthread_mutex_unlock(&f->lock);
+
+	pthread_mutex_lock(&f->hotkey_lock);
+	obs_source_t *parent = obs_weak_source_get_source(f->parent);
+	bool same = text && f->hotkey_text && strcmp(text, f->hotkey_text) == 0;
+	if (!parent || !same)
+		drop_hotkey(f);
+	if (parent && text && !same) {
+		f->hotkey = obs_hotkey_register_source(parent, "SchnuskyFX.Switch", text, switch_hotkey, f);
+		f->hotkey_text = bstrdup(text);
+	}
+	obs_source_release(parent);
+	pthread_mutex_unlock(&f->hotkey_lock);
+	bfree(text);
+}
+
+static void set_parent(struct fx_filter *f, obs_source_t *parent)
+{
+	pthread_mutex_lock(&f->hotkey_lock);
+	drop_hotkey(f);
+	obs_weak_source_release(f->parent);
+	f->parent = parent ? obs_source_get_weak_source(parent) : NULL;
+	pthread_mutex_unlock(&f->hotkey_lock);
+}
+
+static void fx_filter_add(void *data, obs_source_t *parent)
+{
+	set_parent(data, parent);
+	sync_hotkey(data);
+}
+
+static void fx_filter_remove(void *data, obs_source_t *parent)
+{
+	UNUSED_PARAMETER(parent);
+	set_parent(data, NULL);
+}
+
 static void fx_update(void *data, obs_data_t *settings)
 {
 	struct fx_filter *f = data;
 	pthread_mutex_lock(&f->lock);
 	apply_settings(f, settings, false);
 	pthread_mutex_unlock(&f->lock);
+	sync_hotkey(f);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -258,6 +386,9 @@ static void compile_pack(struct fx_filter *f)
 	size_t n = pack->pass_count;
 	f->effects = bzalloc(sizeof(gs_effect_t *) * n);
 	f->pass_tr = bzalloc(sizeof(gs_texrender_t *) * n);
+	f->prev_tr = bzalloc(sizeof(gs_texrender_t *) * n);
+	f->drawn = bzalloc(sizeof(bool) * n);
+	f->prev_ok = bzalloc(sizeof(bool) * n);
 	f->runtime_passes = n;
 
 	for (size_t i = 0; i < n; i++) {
@@ -287,6 +418,8 @@ static void compile_pack(struct fx_filter *f)
 		f->effects[i] = e;
 		if (i + 1 < n)
 			f->pass_tr[i] = gs_texrender_create(pack->passes[i].format, GS_ZS_NONE);
+		if (pack->passes[i].keep_prev)
+			f->prev_tr[i] = gs_texrender_create(pack->passes[i].format, GS_ZS_NONE);
 		bfree(errors);
 		bfree(src);
 		bfree(path);
@@ -345,6 +478,14 @@ static void bind_params(struct fx_filter *f, gs_effect_t *e)
 		if (p->type == FX_SOURCE || p->type == FX_IMAGE) {
 			bind_texture(e, p->id, v->tex);
 			continue;
+		}
+
+		if (p->type == FX_SWITCH) {
+			char name[160];
+			snprintf(name, sizeof(name), "%s_time", p->id);
+			set_float(e, name, v->since);
+			snprintf(name, sizeof(name), "%s_before", p->id);
+			set_float(e, name, v->before);
 		}
 
 		gs_eparam_t *ep = gs_effect_get_param_by_name(e, p->id);
@@ -513,6 +654,10 @@ static gs_texture_t *lookup_texture(struct fx_filter *f, size_t pass_idx, const 
 		return src_tex;
 	if (strcmp(name, FX_SOURCE_FULL_TEXTURE) == 0)
 		return f->full_tex;
+	if (strncmp(name, FX_PREV_PREFIX, strlen(FX_PREV_PREFIX)) == 0) {
+		size_t j = fx_pack_find_output(f->pack, name + strlen(FX_PREV_PREFIX));
+		return j < f->runtime_passes && f->prev_ok[j] ? gs_texrender_get_texture(f->prev_tr[j]) : NULL;
+	}
 	for (size_t j = pass_idx; j-- > 0;)
 		if (strcmp(f->pack->passes[j].output, name) == 0)
 			return outs[j];
@@ -527,6 +672,7 @@ static void setup_pass(struct fx_filter *f, size_t i, gs_effect_t *e, uint32_t o
 	set_vec2(e, "uv_pixel_interval", 1.0f / (float)ow, 1.0f / (float)oh);
 	set_vec2(e, "source_size", (float)w, (float)h);
 	set_float(e, "elapsed_time", f->elapsed);
+	set_float(e, "frame_time", f->frame_time);
 	for (size_t k = 0; k < pass->input_count; k++)
 		bind_texture(e, pass->inputs[k].uniform, lookup_texture(f, i, pass->inputs[k].texture, src_tex, outs));
 	bind_params(f, e);
@@ -536,6 +682,34 @@ static void draw_pass(gs_effect_t *e, const char *technique, uint32_t w, uint32_
 {
 	while (gs_effect_loop(e, technique))
 		gs_draw_sprite(NULL, 0, w, h);
+}
+
+/* Pasa lo dibujado a "cuadro anterior". Solo la primera vez en cada tick: la vista previa, el programa y
+ * los proyectores dibujan la misma fuente, y todos deben partir del mismo cuadro. */
+static void advance_history(struct fx_filter *f)
+{
+	if (f->render_tick == f->tick_id)
+		return;
+	f->render_tick = f->tick_id;
+	f->frame_time = f->since_render;
+	f->since_render = 0.0f;
+	for (size_t i = 0; i < f->runtime_passes; i++) {
+		if (!f->pack->passes[i].keep_prev)
+			continue;
+		gs_texrender_t *tr = f->prev_tr[i];
+		f->prev_tr[i] = f->pass_tr[i];
+		f->pass_tr[i] = tr;
+		f->prev_ok[i] = f->drawn[i];
+		f->drawn[i] = false;
+	}
+}
+
+/* apagado hace rato: solo hace falta el último pase */
+static bool switched_off(const struct fx_filter *f)
+{
+	size_t i = 0;
+	const struct fx_param *p = fx_pack_find_switch(f->pack, &i);
+	return p && p->settle > 0.0 && f->values[i].num == 0.0 && f->values[i].since > (float)p->settle;
 }
 
 static void fx_render(void *data, gs_effect_t *unused)
@@ -579,6 +753,8 @@ static void fx_render(void *data, gs_effect_t *unused)
 	}
 
 	prepare_param_textures(f, parent);
+	advance_history(f);
+	const bool idle = switched_off(f);
 
 	const struct fx_pack *pack = f->pack;
 	size_t n = pack->pass_count;
@@ -606,6 +782,9 @@ static void fx_render(void *data, gs_effect_t *unused)
 		gs_effect_t *e = f->effects[i];
 		bool last = i + 1 == n;
 
+		if (idle && !last)
+			continue;
+
 		if (last && !reduced) {
 			/* el último pase dibuja directo en la salida del filtro */
 			setup_pass(f, i, e, w, h, w, h, src_tex, outs);
@@ -632,6 +811,7 @@ static void fx_render(void *data, gs_effect_t *unused)
 			draw_pass(e, pass->technique, ow, oh);
 			gs_texrender_end(tr);
 			outs[i] = gs_texrender_get_texture(tr);
+			f->drawn[i] = true;
 		}
 		gs_blend_state_pop();
 	}
@@ -653,18 +833,31 @@ static void fx_tick(void *data, float seconds)
 	struct fx_filter *f = data;
 	f->elapsed += seconds;
 	f->check_timer += seconds;
+
+	pthread_mutex_lock(&f->lock);
+	f->tick_id++;
+	f->since_render += seconds;
+	for (size_t i = 0; f->pack && f->values && i < f->pack->param_count; i++)
+		if (f->pack->params[i].type == FX_SWITCH && f->values[i].since < SWITCH_SETTLED)
+			f->values[i].since += seconds;
+	pthread_mutex_unlock(&f->lock);
+
 	if (f->check_timer < HOT_RELOAD_INTERVAL)
 		return;
 	f->check_timer = 0.0f;
 
+	bool reloaded = false;
 	pthread_mutex_lock(&f->lock);
 	if (f->pack_dir && fx_dir_signature(f->pack_dir) != f->signature) {
 		blog(LOG_INFO, "[schnusky-fx] cambios en '%s': recargando", f->pack_id);
 		obs_data_t *settings = obs_source_get_settings(f->context);
 		apply_settings(f, settings, true);
 		obs_data_release(settings);
+		reloaded = true;
 	}
 	pthread_mutex_unlock(&f->lock);
+	if (reloaded)
+		sync_hotkey(f);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -727,6 +920,7 @@ static void add_param_prop(obs_properties_t *sub, const struct fx_pack *pack, co
 			obs_property_int_set_suffix(prop, p->suffix);
 		break;
 	case FX_BOOL:
+	case FX_SWITCH:
 		prop = obs_properties_add_bool(sub, key, p->label);
 		break;
 	case FX_COLOR:
@@ -862,6 +1056,7 @@ static bool on_reload(obs_properties_t *props, obs_property_t *property, void *d
 	pthread_mutex_lock(&f->lock);
 	apply_settings(f, settings, true);
 	pthread_mutex_unlock(&f->lock);
+	sync_hotkey(f);
 	build_pack_props(props, settings, f);
 	obs_data_release(settings);
 	return true;
@@ -894,10 +1089,11 @@ static bool on_apply_preset(obs_properties_t *props, obs_property_t *property, v
 			obs_data_set_int(changes, key, (long long)llround(obs_data_item_get_double(it)));
 			break;
 		case FX_BOOL:
+		case FX_SWITCH:
 			obs_data_set_bool(changes, key, obs_data_item_get_bool(it));
 			break;
 		case FX_COLOR:
-			obs_data_set_int(changes, key, obs_data_item_get_int(it));
+			obs_data_set_int(changes, key, fx_parse_color(preset->values, p->id));
 			break;
 		case FX_SOURCE:
 			obs_data_set_string(changes, key, obs_data_item_get_string(it));
@@ -983,7 +1179,9 @@ static void *fx_create(obs_data_t *settings, obs_source_t *source)
 {
 	struct fx_filter *f = bzalloc(sizeof(*f));
 	f->context = source;
+	f->hotkey = OBS_INVALID_HOTKEY_ID;
 	pthread_mutex_init(&f->lock, NULL);
+	pthread_mutex_init(&f->hotkey_lock, NULL);
 	fx_update(f, settings);
 	return f;
 }
@@ -991,6 +1189,7 @@ static void *fx_create(obs_data_t *settings, obs_source_t *source)
 static void fx_destroy(void *data)
 {
 	struct fx_filter *f = data;
+	set_parent(f, NULL);
 	obs_enter_graphics();
 	pthread_mutex_lock(&f->lock);
 	empty_trash(f);
@@ -1009,6 +1208,7 @@ static void fx_destroy(void *data)
 	bfree(f->pack_dir);
 	bfree(f->status);
 	pthread_mutex_destroy(&f->lock);
+	pthread_mutex_destroy(&f->hotkey_lock);
 	bfree(f);
 }
 
@@ -1024,4 +1224,6 @@ struct obs_source_info schnusky_fx_filter = {
 	.get_properties = fx_properties,
 	.video_render = fx_render,
 	.video_tick = fx_tick,
+	.filter_add = fx_filter_add,
+	.filter_remove = fx_filter_remove,
 };

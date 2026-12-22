@@ -119,11 +119,11 @@ static bool valid_identifier(const char *id)
 /* nombres que el motor ya usa o que rompen HLSL/GLSL */
 static bool reserved_identifier(const char *id)
 {
-	static const char *reserved[] = {"ViewProj",     "image",       "uv_size", "uv_pixel_interval",
-					 "elapsed_time", "source_size", "sample",  "input",
-					 "output",       "half",        "texture", "filter",
-					 "smooth",       "flat",        "common",  "active",
-					 "pass",         "technique",   NULL};
+	static const char *reserved[] = {"ViewProj",     "image",       "uv_size",   "uv_pixel_interval",
+					 "elapsed_time", "source_size", "sample",    "input",
+					 "frame_time",   "output",      "half",      "texture",
+					 "filter",       "smooth",      "flat",      "common",
+					 "active",       "pass",        "technique", NULL};
 	for (const char **r = reserved; *r; r++)
 		if (strcmp(*r, id) == 0)
 			return true;
@@ -131,7 +131,7 @@ static bool reserved_identifier(const char *id)
 }
 
 /* "#RRGGBB" o "#AARRGGBB" -> 0xAABBGGRR (formato de color de OBS) */
-static long long parse_color(obs_data_t *d, const char *key)
+long long fx_parse_color(obs_data_t *d, const char *key)
 {
 	obs_data_item_t *item = obs_data_item_byname(d, key);
 	long long out = 0xFFFFFFFF;
@@ -177,8 +177,8 @@ static bool parse_type(const char *s, enum fx_param_type *out)
 	static const struct {
 		const char *name;
 		enum fx_param_type type;
-	} map[] = {{"float", FX_FLOAT}, {"int", FX_INT},       {"bool", FX_BOOL},  {"color", FX_COLOR},
-		   {"list", FX_LIST},   {"source", FX_SOURCE}, {"image", FX_IMAGE}};
+	} map[] = {{"float", FX_FLOAT}, {"int", FX_INT},       {"bool", FX_BOOL},   {"color", FX_COLOR},
+		   {"list", FX_LIST},   {"source", FX_SOURCE}, {"image", FX_IMAGE}, {"switch", FX_SWITCH}};
 	for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
 		if (strcmp(s, map[i].name) == 0) {
 			*out = map[i].type;
@@ -214,6 +214,8 @@ static bool parse_param(struct fx_pack *pack, struct fx_param *p, obs_data_t *d,
 	p->group = loc_string(d, "group");
 	p->tooltip = loc_string(d, "tooltip");
 	p->suffix = loc_string(d, "suffix");
+	p->hotkey = loc_string(d, "hotkey");
+	p->settle = get_num(d, "settle", 0.0);
 
 	bool is_int = p->type == FX_INT;
 	p->min = get_num(d, "min", 0.0);
@@ -227,10 +229,11 @@ static bool parse_param(struct fx_pack *pack, struct fx_param *p, obs_data_t *d,
 
 	switch (p->type) {
 	case FX_BOOL:
+	case FX_SWITCH:
 		p->def = obs_data_get_bool(d, "default") ? 1.0 : 0.0;
 		break;
 	case FX_COLOR:
-		p->def_color = parse_color(d, "default");
+		p->def_color = fx_parse_color(d, "default");
 		break;
 	case FX_SOURCE:
 		p->def_str = bstrdup(obs_data_get_string(d, "default"));
@@ -266,8 +269,16 @@ static bool parse_param(struct fx_pack *pack, struct fx_param *p, obs_data_t *d,
 	return true;
 }
 
+static bool is_prev(const char *texture)
+{
+	return strncmp(texture, FX_PREV_PREFIX, strlen(FX_PREV_PREFIX)) == 0;
+}
+
 static bool texture_name_known(const struct fx_pack *pack, size_t pass_idx, const char *name)
 {
+	/* puede nombrar un pase posterior: se revisa al final, en link_history */
+	if (is_prev(name))
+		return true;
 	if (strcmp(name, FX_SOURCE_TEXTURE) == 0 || strcmp(name, FX_SOURCE_FULL_TEXTURE) == 0)
 		return true;
 	for (size_t j = 0; j < pass_idx; j++)
@@ -353,6 +364,27 @@ static bool parse_pass(struct fx_pack *pack, size_t idx, obs_data_t *d, char **e
 	return true;
 }
 
+/* Marca los pases cuyo cuadro anterior se lee. El último dibuja directo en la salida: no se guarda. */
+static bool link_history(struct fx_pack *pack, char **error)
+{
+	for (size_t i = 0; i < pack->pass_count; i++) {
+		const struct fx_pass *p = &pack->passes[i];
+		for (size_t k = 0; k < p->input_count; k++) {
+			if (!is_prev(p->inputs[k].texture))
+				continue;
+			size_t j = fx_pack_find_output(pack, p->inputs[k].texture + strlen(FX_PREV_PREFIX));
+			if (j + 1 >= pack->pass_count) {
+				*error = fx_strdup_printf("pase %zu: '%s' debe nombrar la salida de un pase que no sea "
+							  "el último",
+							  i, p->inputs[k].texture);
+				return false;
+			}
+			pack->passes[j].keep_prev = true;
+		}
+	}
+	return true;
+}
+
 struct fx_pack *fx_pack_load(const char *dir, char **error)
 {
 	char *err = NULL;
@@ -413,7 +445,7 @@ struct fx_pack *fx_pack_load(const char *dir, char **error)
 		obs_data_release(pd);
 	}
 	obs_data_array_release(passes);
-	if (err)
+	if (err || !link_history(pack, &err))
 		goto done;
 
 	/* presets */
@@ -458,6 +490,7 @@ void fx_pack_free(struct fx_pack *pack)
 		bfree(p->group);
 		bfree(p->tooltip);
 		bfree(p->suffix);
+		bfree(p->hotkey);
 		bfree(p->def_str);
 		for (size_t j = 0; j < p->option_count; j++)
 			bfree(p->options[j].label);
@@ -498,6 +531,28 @@ const struct fx_param *fx_pack_find_param(const struct fx_pack *pack, const char
 	return NULL;
 }
 
+/* un pack usa a lo más un interruptor con atajo: el primero */
+const struct fx_param *fx_pack_find_switch(const struct fx_pack *pack, size_t *index)
+{
+	for (size_t i = 0; pack && i < pack->param_count; i++) {
+		if (pack->params[i].type == FX_SWITCH) {
+			if (index)
+				*index = i;
+			return &pack->params[i];
+		}
+	}
+	return NULL;
+}
+
+/* índice del pase que produce name, o pass_count */
+size_t fx_pack_find_output(const struct fx_pack *pack, const char *name)
+{
+	size_t i = 0;
+	while (i < pack->pass_count && strcmp(pack->passes[i].output, name) != 0)
+		i++;
+	return i;
+}
+
 const struct fx_preset *fx_pack_find_preset(const struct fx_pack *pack, const char *name)
 {
 	for (size_t i = 0; pack && name && i < pack->preset_count; i++)
@@ -520,6 +575,7 @@ void fx_pack_set_defaults(const struct fx_pack *pack, obs_data_t *settings)
 			obs_data_set_default_int(settings, key, (long long)llround(p->def));
 			break;
 		case FX_BOOL:
+		case FX_SWITCH:
 			obs_data_set_default_bool(settings, key, p->def != 0.0);
 			break;
 		case FX_COLOR:
