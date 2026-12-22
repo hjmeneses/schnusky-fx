@@ -193,7 +193,7 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 
 - Ocho pases: **líneas** (un solo color por línea de barrido), **ancho de banda** (definición horizontal), **haz** (curva, líneas y barrido), **fósforo lento** a 1/2 de resolución, tres de **resplandor** a 1/4 y **tubo** (rejilla, hilos y vidrio).
 - **Encendido y apagado:** con la casilla *Encendida* o su atajo (Ajustes → Atajos, en la fuente que tiene el filtro). Al apagar, la imagen se aplasta en una línea y luego en un punto, y el fósforo sigue mostrando la última imagen un par de segundos; el rojo se va primero, por eso termina verdosa. Al encender se abre desde una línea, oscura y algo grande, y se acomoda.
-- **Rejilla de apertura:** franjas RGB verticales y continuas, como en las Trinitron. Su promedio es 1, así que no oscurecen la imagen.
+- **Rejilla de apertura:** franjas RGB verticales y continuas, como en las Trinitron. Su promedio es 1, así que no oscurecen la imagen. Se adaptan al tamaño de la fuente en la escena, sin manchas de color al achicarla.
 - **Para transmitir**, usa tríos de 6 px o más (preset *Trinitron para transmitir*). Con x264 a 6 Mbps y 1080p, las franjas de 3 px conservaron el 20 % de su color y las de 6 px, el 92 %.
 - **Movimiento:** grano por línea, temblor de líneas, barra de zumbido (los 60 Hz de la corriente contra los 59.94 del video, una vuelta cada 17 s) y un parpadeo de 3 % como máximo. En 0, la imagen queda quieta.
 - **Presets:** cambian todos los controles menos *Fuera de la pantalla* y *Encendida*. Los de un solo color no usan rejilla, porque esos tubos no la tenían.
@@ -406,7 +406,7 @@ OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work 
 
 - Eight passes: **lines** (a single color per scanline), **bandwidth** (horizontal detail), **beam** (curve, scanlines and sweep), **slow phosphor** at 1/2 resolution, three **glow** passes at 1/4 and **tube** (grille, wires and glass).
 - **Power on and off:** with the *Powered on* checkbox or its hotkey (Settings → Hotkeys, under the source that has the filter). When it turns off, the picture collapses into a line and then a dot, and the phosphor keeps showing the last picture for a couple of seconds; red goes first, so it ends up greenish. When it turns on, it opens from a line, dark and slightly oversized, and settles.
-- **Aperture grille:** continuous vertical RGB stripes, as in Trinitron sets. They average to 1, so they do not darken the picture.
+- **Aperture grille:** continuous vertical RGB stripes, as in Trinitron sets. They average to 1, so they do not darken the picture. They adapt to the source's size in the scene, with no color blotches when it is scaled down.
 - **When streaming**, use triads of 6 px or more (*Trinitron for streaming* preset). With x264 at 6 Mbps and 1080p, 3 px stripes kept 20% of their color and 6 px stripes kept 92%.
 - **Motion:** per-line grain, line jitter, a hum bar (60 Hz mains against 59.94 Hz video, one round every 17 s) and a flicker of 3% at most. At 0 the picture stays still.
 - **Presets** change every control except *Outside the screen* and *Powered on*. The single-color ones use no grille, because those tubes had none.

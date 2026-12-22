@@ -87,10 +87,13 @@ float stripe(float x, float w, float start, float duty)
 }
 
 // Rejilla de apertura: franjas R, G, B con un hueco negro angosto. Promedio 1 por canal.
+// OBS dibuja este pase al tamaño que la fuente tiene en la escena, así que un píxel de pantalla puede cubrir
+// más o menos de uno de la fuente: fwidth da cuánto, y sin eso faltarían colores al achicarla.
 float3 grille(float px)
 {
-	float w = 1.0 / grille_pitch;
-	float x = floor(px) * w;
+	float cover = max(fwidth(px), 0.01);
+	float w = cover / grille_pitch;
+	float x = (px - 0.5 * cover) / grille_pitch;
 	float duty = 0.29;
 	float gap = (1.0 / 3.0 - duty) * 0.5;
 	return float3(stripe(x, w, gap, duty), stripe(x, w, gap + 1.0 / 3.0, duty), stripe(x, w, gap + 2.0 / 3.0, duty));
