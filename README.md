@@ -20,7 +20,7 @@ Incluye tres packs:
 
 *Esta segunda imagen sale de `scripts/simulate_bokeh.py`, una réplica en NumPy de los shaders. No es una captura de OBS.*
 
-**Estado:** versión 0.1.2, compilada para OBS 33 y probada en Windows. Los paquetes de macOS y Ubuntu salen del mismo código, sin pruebas en esas plataformas.
+**Estado:** versión 0.2.0, compilada para OBS 33 y probada en Windows. Los paquetes de macOS y Ubuntu salen del mismo código, sin pruebas en esas plataformas.
 
 ---
 
@@ -219,7 +219,7 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 Siguiendo las [directrices de recursos de OBS](https://obsproject.com/forum/resources/) y la [política de IA de OBS Studio](https://github.com/obsproject/obs-studio/blob/master/CONTRIBUTING.md#aimachine-learning-policy):
 
 - **Asistencia de IA:** Este plugin se desarrolló con apoyo de asistentes de programación de IA para el motor de packs en C, los shaders de los packs, los scripts de simulación, el CI multiplataforma y la documentación, bajo dirección, revisión y pruebas del autor.
-- **Verificación y pruebas:** Compilado en CI para Windows, macOS y Ubuntu, y probado en vivo en OBS Studio 33 en Windows (Optical Bokeh con apertura de hojas y PNG, y Halación de película; Tele de tubo se revisó dibujando fotos con el plugin fuera de OBS). Los paquetes de macOS y Linux salen del mismo código sin pruebas en hardware.
+- **Verificación y pruebas:** Compilado en CI para Windows, macOS y Ubuntu, y probado en vivo en OBS Studio 33 en Windows (Optical Bokeh con apertura de hojas y PNG, Halación de película y Tele de tubo). Los paquetes de macOS y Linux salen del mismo código sin pruebas en hardware.
 
 ## Licencia
 
@@ -241,7 +241,7 @@ It ships with three packs:
 
 *Captured in OBS Studio 33: Optical Bokeh with default values (left) and Film halation (right). The preset image above comes from `scripts/simulate_bokeh.py`, a NumPy replica of the shaders, not from OBS.*
 
-**Status:** version 0.1.2, built for OBS 33 and tested on Windows. The macOS and Ubuntu packages are built from the same code and untested on those platforms.
+**Status:** version 0.2.0, built for OBS 33 and tested on Windows. The macOS and Ubuntu packages are built from the same code and untested on those platforms.
 
 ### Install
 
@@ -432,7 +432,7 @@ OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work 
 In compliance with the [OBS Project Resource Guidelines](https://obsproject.com/forum/resources/) and the [OBS AI/Machine Learning Policy](https://github.com/obsproject/obs-studio/blob/master/CONTRIBUTING.md#aimachine-learning-policy):
 
 - **AI Assistance:** This plugin was developed with the assistance of AI coding tools for the C pack engine, the pack shaders, the simulation scripts, cross-platform CI, and documentation, under the author's direction, review, and testing.
-- **Verification & Testing:** Built in CI for Windows, macOS, and Ubuntu, and tested live in OBS Studio 33 on Windows (Optical Bokeh with blade and PNG apertures, and Film halation; CRT television was checked by rendering photos with the plugin outside OBS). The macOS and Linux packages are built from the same code and untested on hardware.
+- **Verification & Testing:** Built in CI for Windows, macOS, and Ubuntu, and tested live in OBS Studio 33 on Windows (Optical Bokeh with blade and PNG apertures, Film halation and CRT television). The macOS and Linux packages are built from the same code and untested on hardware.
 
 ## License
 
