@@ -39,6 +39,7 @@
 #define DEFAULT_PACK "optical-bokeh"
 #define GROUP_PREFIX "grp."
 #define HOT_RELOAD_INTERVAL 0.75f
+#define RELEASE_AFTER 10.0f /* segundos sin dibujarse antes de soltar la memoria de video */
 /* un interruptor que no ha cambiado desde que se cargó: la animación ya terminó */
 #define SWITCH_SETTLED 1.0e6f
 #define T(s) obs_module_text(s)
@@ -99,6 +100,10 @@ struct fx_filter {
 	/* memoria: avanza una vez por tick aunque OBS dibuje la fuente varias veces */
 	uint64_t tick_id, render_tick;
 	float since_render, frame_time;
+
+	/* texturas sin usar: se sueltan solas (ver release_unused) */
+	bool holds_textures, holds_passes;
+	float since_passes; /* segundos desde que se dibujaron los pases intermedios */
 
 	/* atajo del interruptor; se registra en la fuente: OBS carga los filtros como privados */
 	pthread_mutex_t hotkey_lock;
@@ -178,6 +183,46 @@ static void free_runtime(struct fx_filter *f)
 	f->prev_ok = NULL;
 	f->runtime_passes = 0;
 	f->compiled_ok = false;
+}
+
+/* Vacía un texrender: la textura se vuelve a crear sola cuando se dibuje en él */
+static void drop_texture(gs_texrender_t **tr, enum gs_color_format format)
+{
+	if (!*tr)
+		return;
+	gs_texrender_destroy(*tr);
+	*tr = gs_texrender_create(format, GS_ZS_NONE);
+}
+
+/* Suelta la memoria de video que lleva rato sin usarse: toda si el filtro no se dibuja (otra escena, fuente
+ * oculta, filtro apagado), o solo la de los pases si el interruptor del pack está apagado. Los efectos
+ * compilados se quedan: ocupan poco y compilarlos otra vez sí se notaría al volver.
+ * Requiere contexto de gráficos y lock. */
+static void release_unused(struct fx_filter *f)
+{
+	const bool all = f->holds_textures && f->since_render > RELEASE_AFTER;
+	if (f->holds_passes && (all || f->since_passes > RELEASE_AFTER)) {
+		/* cambió el pack sin dibujarse: estos pases son del anterior, y al volver se compila de todos modos */
+		if (f->compile_dirty || !f->pack)
+			free_runtime(f);
+		for (size_t i = 0; i < f->runtime_passes; i++) {
+			drop_texture(&f->pass_tr[i], f->pack->passes[i].format);
+			drop_texture(&f->prev_tr[i], f->pack->passes[i].format);
+			f->drawn[i] = false;
+			f->prev_ok[i] = false;
+		}
+		f->holds_passes = false;
+	}
+	if (!all)
+		return;
+	empty_trash(f);
+	drop_texture(&f->src_tr, GS_RGBA);
+	drop_texture(&f->out_tr, GS_RGBA);
+	for (size_t k = 0; k < 8; k++)
+		drop_texture(&f->down_tr[k], GS_RGBA);
+	for (size_t i = 0; f->pack && f->values && i < f->pack->param_count; i++)
+		drop_texture(&f->values[i].tr, GS_RGBA);
+	f->holds_textures = false;
 }
 
 static void set_status(struct fx_filter *f, const char *status)
@@ -745,6 +790,7 @@ static void fx_render(void *data, gs_effect_t *unused)
 		ph = (uint32_t)fmaxf(1.0f, roundf((float)h * k));
 	}
 
+	f->holds_textures = true;
 	gs_texture_t *src_tex = render_target(f, target, parent, w, h);
 	if (!src_tex) {
 		pthread_mutex_unlock(&f->lock);
@@ -755,6 +801,10 @@ static void fx_render(void *data, gs_effect_t *unused)
 	prepare_param_textures(f, parent);
 	advance_history(f);
 	const bool idle = switched_off(f);
+	if (!idle) {
+		f->holds_passes = true;
+		f->since_passes = 0.0f;
+	}
 
 	const struct fx_pack *pack = f->pack;
 	size_t n = pack->pass_count;
@@ -837,10 +887,22 @@ static void fx_tick(void *data, float seconds)
 	pthread_mutex_lock(&f->lock);
 	f->tick_id++;
 	f->since_render += seconds;
+	f->since_passes += seconds;
+	const bool unused = (f->holds_textures && f->since_render > RELEASE_AFTER) ||
+			    (f->holds_passes && f->since_passes > RELEASE_AFTER);
 	for (size_t i = 0; f->pack && f->values && i < f->pack->param_count; i++)
 		if (f->pack->params[i].type == FX_SWITCH && f->values[i].since < SWITCH_SETTLED)
 			f->values[i].since += seconds;
 	pthread_mutex_unlock(&f->lock);
+
+	if (unused) {
+		/* en este orden, como fx_render: primero gráficos y después el lock */
+		obs_enter_graphics();
+		pthread_mutex_lock(&f->lock);
+		release_unused(f);
+		pthread_mutex_unlock(&f->lock);
+		obs_leave_graphics();
+	}
 
 	if (f->check_timer < HOT_RELOAD_INTERVAL)
 		return;

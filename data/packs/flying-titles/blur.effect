@@ -2,6 +2,7 @@
 // destello anamórfico.
 uniform texture2d image;
 uniform texture2d state;
+uniform texture2d glow_near;
 uniform float2 image_texel;
 uniform float2 source_size;
 
@@ -151,15 +152,22 @@ float4 PSWideH(VertData v_in) : TARGET
 	return glowBlur(v_in.uv, float2(1.0, 0.0), 3.0);
 }
 
+// Junta aquí los dos resplandores: OBS admite 8 texturas por pase y picture.effect ya usa todas
 float4 PSWideV(VertData v_in) : TARGET
 {
-	return glowBlur(v_in.uv, float2(0.0, 1.0), 3.0);
+	return glow_near.SampleLevel(def_sampler, v_in.uv, 0.0) * 0.6 + glowBlur(v_in.uv, float2(0.0, 1.0), 3.0) * 0.4;
 }
 
-// Destello: cuánta letra hay a los lados de cada columna, a la altura de la línea
+// Destello: cuánta letra hay a los lados de cada columna, a la altura de la línea. Va en la mitad de
+// arriba; la de abajo repite lo que calculó state.effect, para que picture.effect lea una textura menos.
 float4 PSFlare(VertData v_in) : TARGET
 {
 	float4 a = stateA();
+	if (v_in.uv.y > 0.5) {
+		if (v_in.uv.x > 0.5)
+			return stateB();
+		return a;
+	}
 	if (!flare || a.z <= 0.001)
 		return float4(0.0, 0.0, 0.0, 0.0);
 	float e = 0.0;

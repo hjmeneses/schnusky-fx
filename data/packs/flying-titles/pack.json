@@ -82,9 +82,9 @@
     {"effect": "blur.effect", "technique": "NearH", "output": "near1", "scale": 0.25, "inputs": {"image": "glow0", "state": "state"}},
     {"effect": "blur.effect", "technique": "NearV", "output": "glow_near", "scale": 0.25, "inputs": {"image": "near1", "state": "state"}},
     {"effect": "blur.effect", "technique": "WideH", "output": "wide1", "scale": 0.125, "inputs": {"image": "glow_near", "state": "state"}},
-    {"effect": "blur.effect", "technique": "WideV", "output": "glow_wide", "scale": 0.125, "inputs": {"image": "wide1", "state": "state"}},
-    {"effect": "blur.effect", "technique": "Flare", "output": "flare_line", "scale": 0.125, "inputs": {"image": "halo", "state": "state"}},
-    {"effect": "picture.effect", "technique": "Picture", "output": "picture", "inputs": {"state": "state", "letter": "letter", "face": "face", "blurred": "blurred", "halo": "halo", "light": "light", "fill": "fill", "glow_near": "glow_near", "glow_wide": "glow_wide", "flare_line": "flare_line"}, "format": "rgba8"},
+    {"effect": "blur.effect", "technique": "WideV", "output": "glow", "scale": 0.25, "inputs": {"image": "wide1", "glow_near": "glow_near", "state": "state"}},
+    {"effect": "blur.effect", "technique": "Flare", "output": "flare_line", "scale": 0.125, "format": "rgba32f", "inputs": {"image": "halo", "state": "state"}},
+    {"effect": "picture.effect", "technique": "Picture", "output": "picture", "inputs": {"letter": "letter", "face": "face", "blurred": "blurred", "halo": "halo", "light": "light", "fill": "fill", "glow": "glow", "flare_line": "flare_line"}, "format": "rgba8"},
     {"effect": "picture.effect", "technique": "Output", "inputs": {"image": "picture"}}
   ],
   "presets": [

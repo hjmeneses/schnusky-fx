@@ -152,7 +152,7 @@ Un `switch` admite además `hotkey` (el texto del atajo) y `settle`: los segundo
 **Pases:**
 
 - Cada pase dibuja a una textura llamada `output`. El **último** pase dibuja directamente en la salida del filtro, así que su `output` y `scale` se ignoran.
-- `inputs` asocia cada `uniform texture2d` con `"source"` (la fuente sin procesar, a la resolución de proceso), `"source_full"` (la fuente a su tamaño original, para leerla con una huella propia) o con el `output` de un pase anterior. Si lo omites, `image` recibe el pase anterior.
+- `inputs` asocia cada `uniform texture2d` con `"source"` (la fuente sin procesar, a la resolución de proceso), `"source_full"` (la fuente a su tamaño original, para leerla con una huella propia) o con el `output` de un pase anterior. Si lo omites, `image` recibe el pase anterior. OBS admite 8 texturas por pase, contando los parámetros de fuente e imagen que lea.
 - `"prev:<output>"` en `inputs` da lo que ese pase dibujó en el cuadro anterior, aunque sea el mismo pase o uno posterior (el último no se puede leer). Sirve para estelas y persistencia. En el primer cuadro no existe: revisa `<tex>_valid`.
 - `scale`: de 0.05 a 4, relativo al tamaño de la fuente.
 - `format`: `rgba16f` (el default, admite valores mayores a 1), `rgba32f`, `rgba8` o `r16f`.
@@ -395,7 +395,7 @@ A `switch` also takes `hotkey` (the hotkey's text) and `settle`: how many second
 **Passes:**
 
 - Each pass draws to a texture named by `output`. The **last** pass draws straight to the filter's output, so its `output` and `scale` are ignored.
-- `inputs` binds each `uniform texture2d` to `"source"` (the unprocessed source, at processing resolution), `"source_full"` (the source at its original size, to read it with a footprint of your own) or to the `output` of an earlier pass. If you leave it out, `image` gets the previous pass.
+- `inputs` binds each `uniform texture2d` to `"source"` (the unprocessed source, at processing resolution), `"source_full"` (the source at its original size, to read it with a footprint of your own) or to the `output` of an earlier pass. If you leave it out, `image` gets the previous pass. OBS allows 8 textures per pass, counting any source and image parameters it reads.
 - `"prev:<output>"` in `inputs` gives what that pass drew in the previous frame, even for the same pass or a later one (the last pass cannot be read). Use it for trails and persistence. It does not exist on the first frame: check `<tex>_valid`.
 - `scale`: from 0.05 to 4, relative to the source size.
 - `format`: `rgba16f` (the default, allows values above 1), `rgba32f`, `rgba8` or `r16f`.

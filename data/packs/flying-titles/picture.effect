@@ -1,15 +1,13 @@
 // Títulos voladores — la película: estrellas, letra, estela y luces, y el paso a la escena.
 uniform texture2d image;
-uniform texture2d state;
 uniform texture2d letter;
 uniform texture2d face;
 uniform texture2d blurred;
 uniform texture2d halo;
 uniform texture2d light;
 uniform texture2d fill;
-uniform texture2d glow_near;
-uniform texture2d glow_wide;
-uniform texture2d flare_line;
+uniform texture2d glow;
+uniform texture2d flare_line; // arriba el destello, abajo lo que calculó state.effect
 uniform float2 uv_size;
 uniform float2 source_size;
 uniform float elapsed_time;
@@ -80,15 +78,15 @@ float hash12(float2 p)
 	return frac((p3.x + p3.y) * p3.z);
 }
 
-// Lo que calculó state.effect
+// Lo que calculó state.effect (ver PSFlare en blur.effect)
 float4 stateA()
 {
-	return state.SampleLevel(exact_sampler, float2(0.25, 0.5), 0.0); // z, z del otro extremo, visibilidad, fase
+	return flare_line.SampleLevel(exact_sampler, float2(0.25, 0.75), 0.0); // z, z del otro extremo, visibilidad, fase
 }
 
 float4 stateB()
 {
-	return state.SampleLevel(exact_sampler, float2(0.75, 0.5), 0.0); // coseno, seno, largo de la estela, instante
+	return flare_line.SampleLevel(exact_sampler, float2(0.75, 0.75), 0.0); // coseno, seno, largo de la estela, instante
 }
 
 float3 unpremul(float4 c)
@@ -149,7 +147,7 @@ float3 anamorphicFlare(float2 uv, float fade, float streak, float p)
 	float dyp = (uv.y - flare_y * 0.01) * uv_size.y;
 	float th = max(flare_thickness, 0.5);
 	float prof = exp(-(dyp * dyp) / (th * th)) + 0.25 * exp(-abs(dyp) / (th * 5.0));
-	float e = flare_line.SampleLevel(def_sampler, float2(uv.x, 0.5), 0.0).a;
+	float e = flare_line.SampleLevel(def_sampler, float2(uv.x, 0.25), 0.0).a;
 
 	float a0 = mode == 2 ? 0.40 : 0.26;
 	float u = saturate((p - a0) / 0.14);
@@ -270,7 +268,7 @@ float4 PSPicture(VertData v_in) : TARGET
 		float2 suv = (uv - lo) / (max(c, float2(1.0, 1.0)) - lo);
 		li = light.SampleLevel(def_sampler, suv, 0.0);
 		fi = fill.SampleLevel(def_sampler, suv, 0.0);
-		gl = glow_near.SampleLevel(def_sampler, uv, 0.0) * 0.6 + glow_wide.SampleLevel(def_sampler, uv, 0.0) * 0.4;
+		gl = glow.SampleLevel(def_sampler, uv, 0.0);
 		if (mode == 2) {
 			// El dibujo del escudo se alcanza a ver a través de su estela
 			float4 em = letter.SampleLevel(def_sampler, uv, 0.0);

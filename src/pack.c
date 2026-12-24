@@ -333,6 +333,14 @@ static bool parse_pass(struct fx_pack *pack, size_t idx, obs_data_t *d, char **e
 	for (obs_data_item_t *it = inputs ? obs_data_first(inputs) : NULL; it; obs_data_item_next(&it))
 		n++;
 
+	if (n > GS_MAX_TEXTURES) {
+		/* OBS guarda las texturas de un pase en un arreglo de este tamaño y no revisa si caben */
+		*error = fx_strdup_printf("pase %zu: %zu entradas; OBS admite %d texturas por pase", idx, n,
+					  GS_MAX_TEXTURES);
+		obs_data_release(inputs);
+		return false;
+	}
+
 	if (n == 0) {
 		/* por defecto: image = salida del pase anterior (o la fuente) */
 		p->inputs = bzalloc(sizeof(struct fx_input));
