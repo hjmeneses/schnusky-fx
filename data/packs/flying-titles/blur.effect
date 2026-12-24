@@ -1,0 +1,264 @@
+// Títulos voladores — desenfoques: la letra que se va, el halo, el resplandor de la estela y el
+// destello anamórfico.
+uniform texture2d image;
+uniform texture2d state;
+uniform float2 image_texel;
+uniform float2 source_size;
+
+uniform float vp_x;
+uniform float vp_y;
+uniform float pass_dir;
+uniform float horizon_blur;
+uniform float glow_size;
+uniform float streak_glow;
+uniform bool flare;
+uniform float flare_y;
+uniform float flare_length;
+
+uniform float4x4 ViewProj;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+sampler_state exact_sampler {
+	Filter   = Point;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+// Lo que calculó state.effect
+float4 stateA()
+{
+	return state.SampleLevel(exact_sampler, float2(0.25, 0.5), 0.0); // z, z del otro extremo, visibilidad, fase
+}
+
+float4 stateB()
+{
+	return state.SampleLevel(exact_sampler, float2(0.75, 0.5), 0.0); // coseno, seno, largo de la estela, instante
+}
+
+// Gaussiano de 13 lecturas que cubren 2.5 sigmas por lado; sigma en píxeles de la fuente
+float4 gauss(float2 uv, float2 dir, float sigma)
+{
+	float2 stride = dir * sigma * 0.4167 / source_size;
+	float4 acc = float4(0.0, 0.0, 0.0, 0.0);
+	float wsum = 0.0;
+	for (int i = -6; i <= 6; i++) {
+		float fi = float(i);
+		float w = exp(-0.0868 * fi * fi);
+		acc += image.SampleLevel(def_sampler, uv + stride * fi, 0.0) * w;
+		wsum += w;
+	}
+	return acc / wsum;
+}
+
+// Desenfoque de la cara al apagarse, en los créditos finales
+float4 soft(float2 uv, float2 dir)
+{
+	float4 a = stateA();
+	if (a.z <= 0.001 || a.w <= 0.0)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	return gauss(uv, dir, a.w * horizon_blur * 0.5);
+}
+
+float4 PSSoftH(VertData v_in) : TARGET
+{
+	return soft(v_in.uv, float2(1.0, 0.0));
+}
+
+float4 PSSoftV(VertData v_in) : TARGET
+{
+	return soft(v_in.uv, float2(0.0, 1.0));
+}
+
+// Halo: la letra desenfocada. Se ensancha con el desenfoque de la salida
+float4 halo(float2 uv, float2 dir)
+{
+	float4 a = stateA();
+	if (a.z <= 0.001)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	return gauss(uv, dir, length(float2(glow_size * 0.56, a.w * horizon_blur * 0.5)));
+}
+
+float4 PSHaloH(VertData v_in) : TARGET
+{
+	return halo(v_in.uv, float2(1.0, 0.0));
+}
+
+float4 PSHaloV(VertData v_in) : TARGET
+{
+	return halo(v_in.uv, float2(0.0, 1.0));
+}
+
+bool noGlow()
+{
+	float4 a = stateA();
+	return streak_glow <= 0.0 || a.z <= 0.001 || abs(a.y / a.x - 1.0) < 0.001;
+}
+
+// La luz de la estela, de vuelta a la pantalla (ver la región en streak.effect) y a un cuarto
+float4 PSGlow(VertData v_in) : TARGET
+{
+	if (noGlow())
+		return float4(0.0, 0.0, 0.0, 0.0);
+	float4 b = stateB();
+	float2 c = float2(vp_x, vp_y) * 0.01 + float2(b.y, -b.x) * pass_dir * 0.6 * source_size.y / source_size;
+	float2 lo = min(c, float2(0.0, 0.0));
+	float2 size = max(c, float2(1.0, 1.0)) - lo;
+	float2 uv = (v_in.uv - lo) / size;
+	float2 o = image_texel;
+	return (image.SampleLevel(def_sampler, uv + float2(-o.x, -o.y), 0.0)
+	      + image.SampleLevel(def_sampler, uv + float2(o.x, -o.y), 0.0)
+	      + image.SampleLevel(def_sampler, uv + float2(-o.x, o.y), 0.0)
+	      + image.SampleLevel(def_sampler, uv + float2(o.x, o.y), 0.0)) * 0.25;
+}
+
+float4 glowBlur(float2 uv, float2 dir, float k)
+{
+	if (noGlow())
+		return float4(0.0, 0.0, 0.0, 0.0);
+	return gauss(uv, dir, glow_size * k);
+}
+
+float4 PSNearH(VertData v_in) : TARGET
+{
+	return glowBlur(v_in.uv, float2(1.0, 0.0), 0.8);
+}
+
+float4 PSNearV(VertData v_in) : TARGET
+{
+	return glowBlur(v_in.uv, float2(0.0, 1.0), 0.8);
+}
+
+float4 PSWideH(VertData v_in) : TARGET
+{
+	return glowBlur(v_in.uv, float2(1.0, 0.0), 3.0);
+}
+
+float4 PSWideV(VertData v_in) : TARGET
+{
+	return glowBlur(v_in.uv, float2(0.0, 1.0), 3.0);
+}
+
+// Destello: cuánta letra hay a los lados de cada columna, a la altura de la línea
+float4 PSFlare(VertData v_in) : TARGET
+{
+	float4 a = stateA();
+	if (!flare || a.z <= 0.001)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	float e = 0.0;
+	for (int i = 0; i < 48; i++) {
+		float k = (float(i) + 0.5) / 24.0 - 1.0;
+		float2 uv = float2(v_in.uv.x + k * flare_length * 0.01, flare_y * 0.01);
+		if (uv.x > 0.0 && uv.x < 1.0)
+			e += image.SampleLevel(def_sampler, uv, 0.0).a * exp(-abs(k) * 3.0);
+	}
+	e /= 12.0;
+	return float4(e, e, e, e);
+}
+
+technique SoftH
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSSoftH(v_in);
+	}
+}
+
+technique SoftV
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSSoftV(v_in);
+	}
+}
+
+technique HaloH
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSHaloH(v_in);
+	}
+}
+
+technique HaloV
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSHaloV(v_in);
+	}
+}
+
+technique Glow
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSGlow(v_in);
+	}
+}
+
+technique NearH
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSNearH(v_in);
+	}
+}
+
+technique NearV
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSNearV(v_in);
+	}
+}
+
+technique WideH
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSWideH(v_in);
+	}
+}
+
+technique WideV
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSWideV(v_in);
+	}
+}
+
+technique Flare
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSFlare(v_in);
+	}
+}

@@ -1,0 +1,325 @@
+// Títulos voladores — la película: estrellas, letra, estela y luces, y el paso a la escena.
+uniform texture2d image;
+uniform texture2d state;
+uniform texture2d letter;
+uniform texture2d face;
+uniform texture2d blurred;
+uniform texture2d halo;
+uniform texture2d light;
+uniform texture2d fill;
+uniform texture2d glow_near;
+uniform texture2d glow_wide;
+uniform texture2d flare_line;
+uniform float2 uv_size;
+uniform float2 source_size;
+uniform float elapsed_time;
+
+uniform int mode;
+uniform int style;
+uniform int font_type;
+uniform float vp_x;
+uniform float vp_y;
+uniform float pass_dir;
+uniform float horizon_blur;
+uniform float face_gain;
+uniform float exposure;
+uniform float streak_opacity;
+uniform float emblem_show;
+uniform float white_core;
+uniform float grain;
+uniform float volume_strength;
+uniform float line_strength;
+uniform float glow_strength;
+uniform float streak_glow;
+uniform float4 color_light;
+uniform float4 color_warm;
+uniform float4 color_cool;
+uniform float4 streak_color;
+uniform bool letterbox;
+uniform bool flare;
+uniform float flare_strength;
+uniform float flare_y;
+uniform float flare_thickness;
+uniform float4 flare_color;
+uniform bool stars;
+uniform float star_density;
+uniform float star_speed;
+uniform float4 space_color;
+
+uniform float4x4 ViewProj;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+sampler_state exact_sampler {
+	Filter   = Point;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float hash12(float2 p)
+{
+	float3 p3 = frac(float3(p.x, p.y, p.x) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return frac((p3.x + p3.y) * p3.z);
+}
+
+// Lo que calculó state.effect
+float4 stateA()
+{
+	return state.SampleLevel(exact_sampler, float2(0.25, 0.5), 0.0); // z, z del otro extremo, visibilidad, fase
+}
+
+float4 stateB()
+{
+	return state.SampleLevel(exact_sampler, float2(0.75, 0.5), 0.0); // coseno, seno, largo de la estela, instante
+}
+
+float3 unpremul(float4 c)
+{
+	return c.a > 0.0001 ? c.rgb / c.a : float3(0.0, 0.0, 0.0);
+}
+
+// Salida de los créditos finales: del azul pasa a naranja y vuelve a un azul difuso
+float3 leaveTint(float phase)
+{
+	return lerp(color_warm.rgb, color_cool.rgb, smoothstep(0.4, 0.8, phase));
+}
+
+float max3(float3 c)
+{
+	return max(c.r, max(c.g, c.b));
+}
+
+// Cuatro capas de estrellas que se acercan sin parar: cada una aparece, se abre desde el punto de
+// fuga y se desvanece, así el movimiento nunca salta. Corre en todo el cuadro: por capa hace un solo
+// número al azar, y el centelleo se calcula una vez, para la estrella que cubre el píxel.
+float3 starfield(float2 uv, float2 vp, float t)
+{
+	float H = uv_size.y;
+	float2 q = (uv - vp) * float2(uv_size.x / H, 1.0) * star_density;
+	float sum = 0.0;
+	float who = 0.0;
+	for (int L = 0; L < 4; L++) {
+		float lf = float(L);
+		float z = frac(t * star_speed * 0.05 + lf * 0.25);
+		float sc = lerp(2.5, 0.25, z);
+		float2 g = q * sc + lf * 17.0;
+		float2 cell = floor(g);
+		float h = hash12(cell + lf * 31.0);
+		float2 off = frac(float2(h * 317.0, h * 1571.0)) * 0.7 - 0.35;
+		float size = (1.0 + 2.5 * h * h) * lerp(0.6, 1.6, z) * sc * star_density / H;
+		float c = h < 0.72 ? 0.0 : saturate(1.0 - length(g - cell - 0.5 - off) / size);
+		c *= saturate(z * 5.0) * saturate((1.0 - z) * 5.0);
+		sum += c * c * (3.0 - 2.0 * c);
+		who = c > 0.0 ? h : who;
+	}
+	float tw = 0.65 + 0.35 * sin(t * 3.0 + who * 60.0);
+	return space_color.rgb * (1.0 - 0.4 * saturate(length(uv - vp))) + sum * tw * float3(0.8, 0.9, 1.0);
+}
+
+// Capa encima, con alfa premultiplicado
+float4 over(float4 dst, float3 c, float a)
+{
+	return float4(c * a + dst.rgb * (1.0 - a), a + dst.a * (1.0 - a));
+}
+
+// Línea horizontal delgada, como la de los lentes de CinemaScope. Se enciende donde cruza las
+// letras y un barrido la recorre cuando llegan.
+float3 anamorphicFlare(float2 uv, float fade, float streak, float p)
+{
+	if (!flare)
+		return float3(0.0, 0.0, 0.0);
+	float dyp = (uv.y - flare_y * 0.01) * uv_size.y;
+	float th = max(flare_thickness, 0.5);
+	float prof = exp(-(dyp * dyp) / (th * th)) + 0.25 * exp(-abs(dyp) / (th * 5.0));
+	float e = flare_line.SampleLevel(def_sampler, float2(uv.x, 0.5), 0.0).a;
+
+	float a0 = mode == 2 ? 0.40 : 0.26;
+	float u = saturate((p - a0) / 0.14);
+	float on = sin(3.14159265 * u);
+	float dx = (uv.x - lerp(-0.1, 1.1, u)) * uv_size.x;
+	float tail = exp(-abs(dx) / (uv_size.x * 0.25)) * on;
+	float r = th * 8.0;
+	float hot = exp(-(dx * dx + dyp * dyp * 4.0) / (r * r)) * on;
+	return flare_color.rgb * prof * flare_strength * fade * (e * (0.35 + 0.6 * streak) + tail * 1.2 + hot);
+}
+
+// Kodalith: todo es luz que se suma sobre el negro, como en la copiadora óptica
+float4 kodalith(float3 bg, float4 st, float streak, float4 fc, float4 hm, float4 li, float4 fi, float4 gl)
+{
+	float fade = st.z;
+	// La estela tapa la letra en proporción a su largo: solo se lee nítida en la pausa
+	float op = saturate(streak_opacity);
+	float extra = saturate(streak_opacity - 1.0);
+	float ramp = saturate(streak * 8.0);
+	fc *= (1.0 - op * ramp) * face_gain;
+	// Con letra hueca la línea barrida llenaría todo el bloque: queda como un velo y mandan los trazos
+	float cover = fi.a * ramp * (font_type == 1 ? 0.4 : 1.0);
+	float body = cover * op * (1.0 + extra);
+	bg *= 1.0 - cover * extra;
+
+	li *= exposure;
+	if (font_type == 1)
+		li *= 1.6 * (1.0 - exp(-li.a / 1.6)) / max(li.a, 0.0001); // trazos gruesos: sin quemarse
+	gl *= exposure * streak_glow;
+
+	// 4·m·(1-m) es máximo en el borde; con letra hueca el desenfoque ya es luz junto al trazo
+	float h = font_type == 1 ? saturate(2.0 * hm.a) : 4.0 * hm.a * (1.0 - hm.a);
+	h *= glow_strength * (1.0 + st.w) * 0.5;
+
+	// Curva que conserva el tono: lo más brillante llega al color de la luz, no al blanco
+	float e = (fc.a + li.a + body * 0.9 + h + gl.a) * fade;
+	float tone = saturate((1.0 - exp(-1.2 * e)) / 0.835);
+	float burn = smoothstep(0.35, 1.1, li.a * fade) * white_core;
+	float3 col;
+	if (mode == 2) {
+		// Escudo: cada luz lleva el color de su forma. El tono es el promedio de los colores
+		// pesado por su luz.
+		float3 cw = (fc.rgb + li.rgb + unpremul(fi) * body * 0.9 + unpremul(hm) * h + gl.rgb) * fade;
+		float3 hue = cw / max(e, 0.0001);
+		col = hue * tone;
+		col = lerp(col, lerp(hue, float3(1.0, 1.0, 1.0), 0.7) * saturate(max3(col) + 0.1), burn);
+	} else {
+		col = lerp(color_light.rgb, leaveTint(st.w), smoothstep(0.0, 0.3, st.w)) * tone;
+		// La estela tira a cian y donde acumula mucha luz la película se quema hacia el blanco,
+		// como en los títulos originales; la cara de la letra se queda azul
+		float bri = max(col.b, col.g);
+		col = lerp(col, streak_color.rgb * bri, smoothstep(0.05, 0.6, (li.a + gl.a * 0.3) * fade));
+		col = lerp(col, float3(0.82, 0.94, 1.0) * saturate(bri + 0.1), burn);
+	}
+	return float4(stars ? bg + col : col, stars ? 1.0 : saturate(max3(col)));
+}
+
+// Cromo sólido: capas translúcidas, la estela delante o detrás de la letra según hacia dónde va
+float4 chromed(float3 bg, float4 st, float4 fc, float4 hm, float4 li, float4 fi, float4 gl)
+{
+	float fade = st.z;
+	float a = fc.a;
+	float3 text = unpremul(fc);
+	float3 volC = mode == 2 ? unpremul(fi) : color_light.rgb;
+	float op = saturate(streak_opacity);
+	float volume = saturate(fi.a * volume_strength * (1.0 + saturate(streak_opacity - 1.0) * 2.0)) * fade;
+	float lines = saturate(li.a * 3.0 * line_strength) * fade;
+	float3 glowC = lerp(mode == 2 ? unpremul(hm) : color_light.rgb, leaveTint(st.w), smoothstep(0.0, 0.3, st.w));
+
+	float4 acc = stars ? float4(bg, 1.0) : float4(0.0, 0.0, 0.0, 0.0);
+	acc = over(acc, glowC, saturate(hm.a * glow_strength * fade * (1.0 + st.w)) * (1.0 - a));
+	float3 volCol = volC * lerp(0.7, 1.1, fi.a);
+	float3 lineCol = lerp(volC, float3(1.0, 1.0, 1.0), 0.55);
+	if (st.y < st.x) {
+		acc = over(acc, text, a * fade);
+		acc = over(acc, volCol, saturate(volume * lerp(lerp(0.85, 1.0, op), op, a)));
+		acc = over(acc, lineCol, lines);
+	} else {
+		acc = over(acc, volCol, volume * 0.85 * (1.0 - a));
+		acc = over(acc, lineCol, lines * (1.0 - a));
+		acc = over(acc, text, a * fade);
+	}
+	float3 g = (mode == 2 ? gl.rgb : color_light.rgb * gl.a) * 3.0 * line_strength * streak_glow * fade;
+	acc.rgb += g;
+	acc.a = saturate(max(acc.a, max3(g)));
+	return acc;
+}
+
+// Salida premultiplicada, a tamaño completo
+float4 PSPicture(VertData v_in) : TARGET
+{
+	float2 uv = v_in.uv;
+	float4 st = stateA();
+	float4 sb = stateB();
+	float2 vp = float2(vp_x, vp_y) * 0.01;
+
+	// CinemaScope: fuera de la banda central de 2.35:1 no hay imagen
+	float in_band = letterbox ? step(abs(uv.y - 0.5) * uv_size.y, uv_size.x / 4.7) : 1.0;
+	// Aquí y abajo, if y no ?:, que calcularía los dos lados
+	float3 bg = float3(0.0, 0.0, 0.0);
+	if (stars)
+		bg = starfield(uv, vp, elapsed_time);
+	if (st.z <= 0.001)
+		return stars ? float4(bg * in_band, 1.0) : float4(0.0, 0.0, 0.0, 0.0);
+
+	float4 fc = face.SampleLevel(def_sampler, uv, 0.0);
+	if (st.w > 0.0)
+		fc = lerp(fc, blurred.SampleLevel(def_sampler, uv, 0.0), smoothstep(0.3, 1.5, st.w * horizon_blur * 0.5));
+	float4 hm = halo.SampleLevel(def_sampler, uv, 0.0);
+
+	float4 li = float4(0.0, 0.0, 0.0, 0.0);
+	float4 fi = li;
+	float4 gl = li;
+	if (abs(st.y / st.x - 1.0) >= 0.001) {
+		// Las texturas de la estela cubren también el punto donde convergen (ver streak.effect)
+		float2 c = vp + float2(sb.y, -sb.x) * pass_dir * 0.6 * source_size.y / source_size;
+		float2 lo = min(c, float2(0.0, 0.0));
+		float2 suv = (uv - lo) / (max(c, float2(1.0, 1.0)) - lo);
+		li = light.SampleLevel(def_sampler, suv, 0.0);
+		fi = fill.SampleLevel(def_sampler, suv, 0.0);
+		gl = glow_near.SampleLevel(def_sampler, uv, 0.0) * 0.6 + glow_wide.SampleLevel(def_sampler, uv, 0.0) * 0.4;
+		if (mode == 2) {
+			// El dibujo del escudo se alcanza a ver a través de su estela
+			float4 em = letter.SampleLevel(def_sampler, uv, 0.0);
+			fi.rgb = lerp(fi.rgb, unpremul(em) * fi.a, em.a * emblem_show);
+		}
+		float noise = 1.0 + grain * (hash12(floor(uv * uv_size) + frac(elapsed_time * 7.0) * 91.0) - 0.5) * 1.5;
+		li *= noise;
+		fi *= noise;
+	}
+
+	float4 o;
+	if (style == 0)
+		o = kodalith(bg, st, sb.z, fc, hm, li, fi, gl);
+	else
+		o = chromed(bg, st, fc, hm, li, fi, gl);
+	float3 fl = anamorphicFlare(uv, st.z, sb.z, sb.w);
+	o.rgb += fl;
+	o.a = stars ? 1.0 : saturate(max(o.a, max3(fl)));
+	return stars ? float4(o.rgb * in_band, 1.0) : o * in_band;
+}
+
+// OBS dibuja el último pase al tamaño que tiene la fuente en la escena: si es más chica, se
+// promedian los píxeles que caen en cada uno. A tamaño real no cambia nada.
+float4 PSOutput(VertData v_in) : TARGET
+{
+	float2 uv = v_in.uv;
+	float2 o = max(fwidth(uv) - 1.02 / uv_size, 0.0) * 0.25;
+	float4 c = (image.SampleLevel(def_sampler, uv + float2(-o.x, -o.y), 0.0)
+	          + image.SampleLevel(def_sampler, uv + float2(o.x, -o.y), 0.0)
+	          + image.SampleLevel(def_sampler, uv + float2(-o.x, o.y), 0.0)
+	          + image.SampleLevel(def_sampler, uv + float2(o.x, o.y), 0.0)) * 0.25;
+	// OBS mezcla la salida del filtro con alfa directo
+	return float4(c.rgb / max(c.a, 0.0001), c.a);
+}
+
+technique Picture
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSPicture(v_in);
+	}
+}
+
+technique Output
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSOutput(v_in);
+	}
+}

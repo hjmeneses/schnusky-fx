@@ -1,0 +1,270 @@
+// Títulos voladores — la letra: copias reducidas de la fuente, la letra en su lugar y su cara.
+uniform texture2d image;
+uniform texture2d small1;
+uniform texture2d small2;
+uniform texture2d small3;
+uniform texture2d small4;
+uniform texture2d state;
+uniform texture2d letter;
+uniform texture2d hint;
+uniform float2 image_texel;
+uniform float2 uv_size;
+uniform float2 source_size;
+uniform float elapsed_time;
+
+uniform int mode;
+uniform int style;
+uniform int font_type;
+uniform float vp_x;
+uniform float vp_y;
+uniform float kodalith_width;
+uniform float hollow_thick;
+uniform float chrome_amount;
+uniform float4 color_deep;
+uniform float4 color_light;
+uniform float4 color_warm;
+uniform float4 color_cool;
+uniform float bevel;
+uniform float sheen;
+uniform float face_shadow;
+
+uniform float4x4 ViewProj;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+sampler_state exact_sampler {
+	Filter   = Point;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+// Lo que calculó state.effect
+float4 stateA()
+{
+	return state.SampleLevel(exact_sampler, float2(0.25, 0.5), 0.0); // z, z del otro extremo, visibilidad, fase
+}
+
+float4 stateB()
+{
+	return state.SampleLevel(exact_sampler, float2(0.75, 0.5), 0.0); // coseno, seno, largo de la estela, instante
+}
+
+float3 unpremul(float4 c)
+{
+	return c.a > 0.0001 ? c.rgb / c.a : float3(0.0, 0.0, 0.0);
+}
+
+// La fuente (premultiplicada) leída a través de copias cada vez más chicas: lod = log2 de cuántos
+// píxeles de la fuente caen en uno de pantalla. Sin esto las letras lejanas centellean.
+float4 textAt(float2 tc, float lod)
+{
+	if (tc.x < 0.0 || tc.x > 1.0 || tc.y < 0.0 || tc.y > 1.0)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	if (lod <= 0.01)
+		return image.SampleLevel(def_sampler, tc, 0.0);
+	if (lod < 1.0)
+		return lerp(image.SampleLevel(def_sampler, tc, 0.0), small1.SampleLevel(def_sampler, tc, 0.0), lod);
+	if (lod < 2.0)
+		return lerp(small1.SampleLevel(def_sampler, tc, 0.0), small2.SampleLevel(def_sampler, tc, 0.0), lod - 1.0);
+	if (lod < 3.0)
+		return lerp(small2.SampleLevel(def_sampler, tc, 0.0), small3.SampleLevel(def_sampler, tc, 0.0), lod - 2.0);
+	return lerp(small3.SampleLevel(def_sampler, tc, 0.0), small4.SampleLevel(def_sampler, tc, 0.0), min(lod - 3.0, 1.0));
+}
+
+// Fuerza del borde a partir de la diferencia entre lecturas vecinas. En los créditos solo cuenta
+// la silueta. En el escudo también la frontera entre dos colores, así cada forma de color se
+// extruye por separado; el umbral ignora los degradados suaves.
+float edgeOf(float4 d)
+{
+	float e = d.a;
+	if (mode == 2)
+		e = max(e, smoothstep(0.08, 0.3, max(d.r, max(d.g, d.b))));
+	return e;
+}
+
+// Salida de los créditos finales: del azul pasa a naranja y vuelve a un azul difuso
+float3 leaveTint(float phase)
+{
+	return lerp(color_warm.rgb, color_cool.rgb, smoothstep(0.4, 0.8, phase));
+}
+
+// Reduce a la mitad
+float4 PSHalf(VertData v_in) : TARGET
+{
+	float2 o = image_texel * 0.75;
+	return (image.SampleLevel(def_sampler, v_in.uv + float2(-o.x, -o.y), 0.0)
+	      + image.SampleLevel(def_sampler, v_in.uv + float2(o.x, -o.y), 0.0)
+	      + image.SampleLevel(def_sampler, v_in.uv + float2(-o.x, o.y), 0.0)
+	      + image.SampleLevel(def_sampler, v_in.uv + float2(o.x, o.y), 0.0)) * 0.25;
+}
+
+// La letra a su distancia y con su giro, en coordenadas de pantalla
+float4 PSLetter(VertData v_in) : TARGET
+{
+	float4 a = stateA();
+	if (a.z <= 0.001)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	float4 b = stateB();
+	float2 vp = float2(vp_x, vp_y) * 0.01;
+	// Se rota en píxeles para no deformar con la proporción de la pantalla
+	float2 rp = (v_in.uv - vp) * uv_size;
+	float2 rel = float2(b.x * rp.x + b.y * rp.y, -b.y * rp.x + b.x * rp.y) / uv_size;
+	return textAt(vp + rel * a.x, log2(max(a.x, 1.0)));
+}
+
+// Mapa chico: el alfa mayor y el menor de cada bloque de 8x8. Donde son iguales no hay borde y donde
+// el mayor es 0 no hay letra; con eso la cara y la imagen final se saltan casi todo el cuadro.
+float4 PSHint(VertData v_in) : TARGET
+{
+	float hi = 0.0;
+	float lo = 1.0;
+	for (int y = 0; y < 4; y++) {
+		for (int x = 0; x < 4; x++) {
+			float2 o = (float2(float(x), float(y)) * 2.0 - 3.0) / source_size;
+			float a = image.SampleLevel(def_sampler, v_in.uv + o, 0.0).a;
+			hi = max(hi, a);
+			lo = min(lo, a);
+		}
+	}
+	return float4(hi, lo, 0.0, 1.0);
+}
+
+// Mayor y menor alfa en los bloques que toca un disco de radio r (hasta 8 píxeles)
+float2 around(float2 uv, float r)
+{
+	float2 o = r / source_size;
+	float2 a = hint.SampleLevel(exact_sampler, uv + float2(-o.x, -o.y), 0.0).rg;
+	float2 b = hint.SampleLevel(exact_sampler, uv + float2(o.x, -o.y), 0.0).rg;
+	float2 c = hint.SampleLevel(exact_sampler, uv + float2(-o.x, o.y), 0.0).rg;
+	float2 d = hint.SampleLevel(exact_sampler, uv + float2(o.x, o.y), 0.0).rg;
+	return float2(max(max(a.x, b.x), max(c.x, d.x)), min(min(a.y, b.y), min(c.y, d.y)));
+}
+
+float4 letterAt(float2 uv)
+{
+	return letter.SampleLevel(def_sampler, uv, 0.0);
+}
+
+// Contorno de luz: como el sándwich Kodalith, 1 en el borde y 0 dentro y fuera. Dos anillos de
+// lecturas; el de afuera cierra redonda la punta de los ángulos agudos (la N, la A, la M).
+float4 kodalithFace(float2 uv)
+{
+	float4 hi = letterAt(uv);
+	if (font_type == 1) {
+		// Letra hueca: el trazo de la fuente ya es la luz; solo se engrosa si se pide
+		float a = hi.a;
+		if (hollow_thick > 0.0) {
+			for (int k = 0; k < 8; k++) {
+				float an = float(k) * 0.78539816;
+				a = max(a, letterAt(uv + float2(cos(an), sin(an)) * hollow_thick / source_size).a);
+			}
+		}
+		return float4(a, a, a, a);
+	}
+	float4 lo = hi;
+	float4 sum = hi;
+	int n = kodalith_width > 3.0 ? 24 : 12;
+	for (int i = 0; i < 24; i++) {
+		if (i >= n)
+			break;
+		float fi = float(i);
+		bool outer = fi < float(n) * 0.667;
+		float a = outer ? fi * 9.4247780 / float(n) : fi * 18.8495559 / float(n) + 0.4;
+		float4 s = letterAt(uv + float2(cos(a), sin(a)) * kodalith_width * (outer ? 1.0 : 0.5) / source_size);
+		hi = max(hi, s);
+		lo = min(lo, s);
+		sum += s;
+	}
+	float e = edgeOf(hi - lo);
+	return float4(unpremul(sum) * e, e);
+}
+
+// Cromo: el bisel compara el alfa de arriba con el de abajo y el de los lados
+float4 chromeFace(float2 uv)
+{
+	float4 st = stateA();
+	float4 src = letterAt(uv);
+	float3 plain = unpremul(src);
+	float2 o = bevel / source_size;
+	float top = letterAt(uv + float2(0.0, o.y)).a - letterAt(uv - float2(0.0, o.y)).a;
+	float left = letterAt(uv + float2(o.x, 0.0)).a - letterAt(uv - float2(o.x, 0.0)).a;
+	float L = saturate(0.3 + 0.6 * top + 0.2 * left);
+	// En el escudo el cromo toma el color de cada forma en lugar del azul
+	float3 deep = mode == 2 ? plain * 0.3 : color_deep.rgb;
+	float3 bright = mode == 2 ? plain : color_light.rgb;
+	float3 chrome = lerp(deep, bright, L) + pow(saturate(top), 3.0) * 0.8;
+	float band = uv.x + uv.y * 0.5 - (frac(elapsed_time * 0.15) * 2.5 - 0.5);
+	chrome += exp(-band * band * 60.0) * sheen;
+	float3 c = lerp(plain, chrome, chrome_amount);
+	// Si la estela va hacia la cámara queda entre la letra y el espectador: la letra se oscurece
+	if (st.y < st.x)
+		c *= 1.0 - face_shadow * stateB().z;
+	c = lerp(c, leaveTint(st.w) * (0.7 + 0.5 * L), smoothstep(0.0, 0.3, st.w));
+	return float4(c * src.a, src.a);
+}
+
+float4 PSFace(VertData v_in) : TARGET
+{
+	if (stateA().z <= 0.001)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	float2 m = around(v_in.uv, clamp(style == 0 ? max(kodalith_width, hollow_thick) : 1.0, 1.0, 8.0));
+	if (m.x <= 0.0 || (style == 0 && font_type == 0 && mode != 2 && m.y >= 1.0))
+		return float4(0.0, 0.0, 0.0, 0.0);
+	// Con if y no con ?:, que calcularía las dos
+	if (style == 0)
+		return kodalithFace(v_in.uv);
+	return chromeFace(v_in.uv);
+}
+
+technique Half
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSHalf(v_in);
+	}
+}
+
+technique Hint
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSHint(v_in);
+	}
+}
+
+technique Letter
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSLetter(v_in);
+	}
+}
+
+technique Face
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSFace(v_in);
+	}
+}

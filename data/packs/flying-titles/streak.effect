@@ -1,0 +1,409 @@
+// Títulos voladores — la estela.
+//
+// Es la suma de muchas copias de la letra, cada una a su distancia zk. Todas convergen en un punto
+// C, así que pasar de una copia a otra es solo cambiar de escala alrededor de C, y la suma se
+// puede partir en tres pases: el primero junta pocas copias muy separadas leyendo la fuente; el
+// segundo y el tercero rellenan los huecos leyendo el resultado anterior. 6 + 5 + 5 pasos equivalen
+// a 6 x 5 x 5 = 150 copias.
+//
+//   Light:  luz que acumulan los contornos (rgb = color por luz, a = luz)
+//   Fill:   la letra completa barrida, a media resolución: a = la copia más opaca que cubre el
+//           punto, rgb = el color promedio de todas las que lo cubren
+//
+// Las texturas cubren la pantalla y también C cuando queda afuera (la estela pasa por ahí).
+uniform texture2d image;
+uniform texture2d small1;
+uniform texture2d small2;
+uniform texture2d small3;
+uniform texture2d small4;
+uniform texture2d state;
+uniform texture2d swept;
+uniform float2 uv_size;
+uniform float2 source_size;
+
+uniform int mode;
+uniform int style;
+uniform int font_type;
+uniform int quality;
+uniform float vp_x;
+uniform float vp_y;
+uniform float pass_dir;
+uniform float kodalith_width;
+uniform float line_width;
+
+uniform float4x4 ViewProj;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+sampler_state exact_sampler {
+	Filter   = Point;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float hash12(float2 p)
+{
+	float3 p3 = frac(float3(p.x, p.y, p.x) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return frac((p3.x + p3.y) * p3.z);
+}
+
+// Lo que calculó state.effect
+float4 stateA()
+{
+	return state.SampleLevel(exact_sampler, float2(0.25, 0.5), 0.0); // z, z del otro extremo, visibilidad, fase
+}
+
+float4 stateB()
+{
+	return state.SampleLevel(exact_sampler, float2(0.75, 0.5), 0.0); // coseno, seno, largo de la estela, instante
+}
+
+float3 unpremul(float4 c)
+{
+	return c.a > 0.0001 ? c.rgb / c.a : float3(0.0, 0.0, 0.0);
+}
+
+// La fuente (premultiplicada) leída a través de copias cada vez más chicas: lod = log2 de cuántos
+// píxeles de la fuente caen en uno de pantalla. Sin esto las letras lejanas centellean.
+float4 textAt(float2 tc, float lod)
+{
+	if (tc.x < 0.0 || tc.x > 1.0 || tc.y < 0.0 || tc.y > 1.0)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	if (lod <= 0.01)
+		return image.SampleLevel(def_sampler, tc, 0.0);
+	if (lod < 1.0)
+		return lerp(image.SampleLevel(def_sampler, tc, 0.0), small1.SampleLevel(def_sampler, tc, 0.0), lod);
+	if (lod < 2.0)
+		return lerp(small1.SampleLevel(def_sampler, tc, 0.0), small2.SampleLevel(def_sampler, tc, 0.0), lod - 1.0);
+	if (lod < 3.0)
+		return lerp(small2.SampleLevel(def_sampler, tc, 0.0), small3.SampleLevel(def_sampler, tc, 0.0), lod - 2.0);
+	return lerp(small3.SampleLevel(def_sampler, tc, 0.0), small4.SampleLevel(def_sampler, tc, 0.0), min(lod - 3.0, 1.0));
+}
+
+// Fuerza del borde a partir de la diferencia entre lecturas vecinas. En los créditos solo cuenta
+// la silueta. En el escudo también la frontera entre dos colores, así cada forma de color se
+// extruye por separado; el umbral ignora los degradados suaves.
+float edgeOf(float4 d)
+{
+	float e = d.a;
+	if (mode == 2)
+		e = max(e, smoothstep(0.08, 0.3, max(d.r, max(d.g, d.b))));
+	return e;
+}
+
+struct Sweep {
+	float2 vp;     // punto de fuga
+	float2 center; // punto C donde convergen las copias
+	float2 lo;     // región que cubren las texturas de la estela
+	float2 size;
+	float  dy;     // desvío hacia arriba o abajo
+	float  far_z;  // copia más lejana: de ella se parte
+	float  ratio;  // log2(más cercana / más lejana), siempre <= 0
+	float  w0;     // peso en la copia lejana
+	float  slope;  // log2 del cambio de peso hasta la cercana
+};
+
+Sweep sweepOf(float4 a, float4 b)
+{
+	Sweep s;
+	s.vp = float2(vp_x, vp_y) * 0.01;
+	s.dy = pass_dir * 0.6;
+	float2 c = float2(b.y, -b.x) * s.dy * source_size.y; // C respecto al punto de fuga, ya girado
+	s.center = s.vp + c / source_size;
+	s.lo = min(s.center, float2(0.0, 0.0));
+	s.size = max(s.center, float2(1.0, 1.0)) - s.lo;
+	s.far_z = max(a.x, a.y);
+	s.ratio = log2(min(a.x, a.y) / s.far_z);
+	// La estela es más clara junto a la letra (1) que en el otro extremo (0.6)
+	bool letter_far = a.x >= a.y;
+	s.w0 = letter_far ? 1.0 : 0.6;
+	s.slope = letter_far ? -0.737 : 0.737;
+	return s;
+}
+
+bool noStreak(float4 a)
+{
+	return a.z <= 0.001 || abs(a.y / a.x - 1.0) < 0.001;
+}
+
+// Pasos de cada pase
+int steps1()
+{
+	return quality == 0 ? 5 : (quality == 1 ? 6 : 8);
+}
+
+int steps2()
+{
+	return quality == 0 ? 4 : (quality == 1 ? 5 : 6);
+}
+
+// El relleno no se puede suavizar con un desfase al azar (es un máximo, no un promedio), así que
+// usa los pasos que hagan falta para que dos copias vecinas queden a 1 % de escala.
+int fillSteps(float ratio)
+{
+	return int(clamp(ceil(sqrt(-ratio * 69.3 / 8.0)), 2.0, 10.0));
+}
+
+// Mapa chico de dónde hay estela, con un margen de un bloque. El relleno se calcula antes y dice qué
+// parte del cuadro barre la letra; la luz solo puede estar ahí o en su orilla.
+float4 PSSwept(VertData v_in) : TARGET
+{
+	float a = 0.0;
+	for (int y = 0; y < 6; y++) {
+		for (int x = 0; x < 6; x++) {
+			float2 o = (float2(float(x), float(y)) * 4.0 - 10.0) / source_size;
+			a = max(a, image.SampleLevel(def_sampler, v_in.uv + o, 0.0).a);
+		}
+	}
+	a = a > 0.0 ? 1.0 : 0.0;
+	return float4(a, a, a, 1.0);
+}
+
+bool isEmpty(float2 uv)
+{
+	return swept.SampleLevel(exact_sampler, uv, 0.0).r < 0.5;
+}
+
+// ¿Puede haber un borde a menos de 4 píxeles (de la fuente)? Lo dice la copia reducida a 1/8: si
+// ahí todo es vacío, o todo es letra, no lo hay.
+bool nearEdge(float2 tc, float reach)
+{
+	if (tc.x < -0.02 || tc.x > 1.02 || tc.y < -0.02 || tc.y > 1.02)
+		return false;
+	if (reach > 4.0)
+		return true;
+	float a = small3.SampleLevel(def_sampler, tc, 0.0).a;
+	return a > 0.0 && (a < 1.0 || mode == 2 || font_type == 1);
+}
+
+// En el color promedio del relleno pesan más las copias cercanas a la letra: con todas iguales, los
+// colores del escudo se mezclan en un gris.
+float towardLetter(float4 a)
+{
+	return a.x >= a.y ? -5.0 : 5.0;
+}
+
+float4 PSLight1(VertData v_in) : TARGET
+{
+	float4 a = stateA();
+	if (noStreak(a))
+		return float4(0.0, 0.0, 0.0, 0.0);
+	if (isEmpty(v_in.uv))
+		return float4(0.0, 0.0, 0.0, 0.0);
+	float4 b = stateB();
+	Sweep s = sweepOf(a, b);
+	float2 rp = (s.lo + v_in.uv * s.size - s.vp) * source_size;
+	float2 q = float2(b.x * rp.x + b.y * rp.y, -b.y * rp.x + b.x * rp.y) / source_size + float2(0.0, s.dy);
+	int n = steps1();
+	float nf = float(n);
+	float fine = float(steps2() * steps2());
+	// Un desfase al azar dentro del paso más fino. Los otros dos pases lo promedian, así que no
+	// queda grano, solo desaparecen los escalones.
+	float jit = hash12(floor(v_in.uv * uv_size)) / fine;
+	// Los pases siguientes agrandan cada copia hasta la que sigue: el trazo se mide a medio camino
+	float grow = exp2(s.ratio * 0.5 / nf);
+	// Cromo: el filo se mide a los lados de la dirección en que corre la estela
+	float2 rd = normalize(q * source_size + float2(0.0001, 0.0));
+	float2 side = float2(-rd.y, rd.x) * line_width / source_size;
+
+	float4 acc = float4(0.0, 0.0, 0.0, 0.0);
+	for (int i = 0; i < 8; i++) {
+		if (i >= n)
+			break;
+		float k = (float(i) + jit) / nf;
+		float zk = s.far_z * exp2(s.ratio * k);
+		float2 tc = s.vp + q * zk - float2(0.0, s.dy * a.x);
+		if (!nearEdge(tc, (style == 1 ? line_width : kodalith_width) * zk * grow))
+			continue;
+		float lod = log2(max(zk, 1.0));
+		float wk = s.w0 * exp2(s.slope * k);
+		if (style == 1) {
+			float2 o = side * zk * grow;
+			float4 c1 = textAt(tc + o, lod);
+			float4 c2 = textAt(tc - o, lod);
+			float e = edgeOf(abs(c1 - c2)) * wk;
+			acc += float4(unpremul(c1 + c2) * e, e);
+		} else if (font_type == 1) {
+			float e = textAt(tc, lod).a * wk;
+			acc += float4(e, e, e, e);
+		} else {
+			float2 o = kodalith_width * zk * grow / source_size;
+			float4 c1 = textAt(tc + float2(o.x, 0.0), lod);
+			float4 c2 = textAt(tc - float2(o.x, 0.0), lod);
+			float4 c3 = textAt(tc + float2(0.0, o.y), lod);
+			float4 c4 = textAt(tc - float2(0.0, o.y), lod);
+			float e = edgeOf(max(max(c1, c2), max(c3, c4)) - min(min(c1, c2), min(c3, c4))) * wk;
+			acc += float4(unpremul(c1 + c2 + c3 + c4) * e, e);
+		}
+	}
+	return acc / nf;
+}
+
+// Rellena entre copias: part = qué fracción de la estela abarca este pase
+float4 smear(float2 uv, float part)
+{
+	float4 a = stateA();
+	if (noStreak(a))
+		return float4(0.0, 0.0, 0.0, 0.0);
+	if (isEmpty(uv))
+		return float4(0.0, 0.0, 0.0, 0.0);
+	Sweep s = sweepOf(a, stateB());
+	float2 c = (s.center - s.lo) / s.size;
+	int n = steps2();
+	float4 acc = float4(0.0, 0.0, 0.0, 0.0);
+	for (int i = 0; i < 6; i++) {
+		if (i >= n)
+			break;
+		float k = float(i) / float(n) * part;
+		acc += image.SampleLevel(def_sampler, c + (uv - c) * exp2(s.ratio * k), 0.0) * exp2(s.slope * k);
+	}
+	return acc / float(n);
+}
+
+float4 PSLight2(VertData v_in) : TARGET
+{
+	return smear(v_in.uv, 1.0 / float(steps1()));
+}
+
+float4 PSLight3(VertData v_in) : TARGET
+{
+	return smear(v_in.uv, 1.0 / float(steps1() * steps2()));
+}
+
+float4 PSFill1(VertData v_in) : TARGET
+{
+	float4 a = stateA();
+	if (noStreak(a))
+		return float4(0.0, 0.0, 0.0, 0.0);
+	float4 b = stateB();
+	Sweep s = sweepOf(a, b);
+	float2 rp = (s.lo + v_in.uv * s.size - s.vp) * source_size;
+	float2 q = float2(b.x * rp.x + b.y * rp.y, -b.y * rp.x + b.x * rp.y) / source_size + float2(0.0, s.dy);
+	// Este pase está a media resolución. Una letra hueca es una línea delgada y saltaría de una copia
+	// a la siguiente: se lee más suave.
+	float soft = font_type == 1 ? 8.0 : 2.0;
+	float best = 0.0;
+	float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+	for (int i = 0; i < 8; i++) {
+		float k = float(i) / 8.0;
+		float zk = s.far_z * exp2(s.ratio * k);
+		float4 c = textAt(s.vp + q * zk - float2(0.0, s.dy * a.x), log2(max(zk * soft, 1.0)));
+		c *= s.w0 * exp2(s.slope * k);
+		best = max(best, c.a);
+		sum += c * exp2(towardLetter(a) * k);
+	}
+	return float4(unpremul(sum) * best, best);
+}
+
+float4 spread(float2 uv, bool last)
+{
+	float4 a = stateA();
+	if (noStreak(a))
+		return float4(0.0, 0.0, 0.0, 0.0);
+	Sweep s = sweepOf(a, stateB());
+	float2 c = (s.center - s.lo) / s.size;
+	int n = fillSteps(s.ratio);
+	float part = last ? 1.0 / (8.0 * float(n)) : 1.0 / 8.0;
+	float best = 0.0;
+	float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+	for (int i = 0; i < 10; i++) {
+		if (i >= n)
+			break;
+		float k = float(i) / float(n) * part;
+		float4 v = image.SampleLevel(def_sampler, c + (uv - c) * exp2(s.ratio * k), 0.0) * exp2(s.slope * k);
+		best = max(best, v.a);
+		sum += v * exp2(towardLetter(a) * k);
+	}
+	return float4(unpremul(sum) * best, best);
+}
+
+float4 PSFill2(VertData v_in) : TARGET
+{
+	return spread(v_in.uv, false);
+}
+
+float4 PSFill3(VertData v_in) : TARGET
+{
+	return spread(v_in.uv, true);
+}
+
+technique Light1
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSLight1(v_in);
+	}
+}
+
+technique Light2
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSLight2(v_in);
+	}
+}
+
+technique Light3
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSLight3(v_in);
+	}
+}
+
+technique Swept
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSSwept(v_in);
+	}
+}
+
+technique Fill1
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSFill1(v_in);
+	}
+}
+
+technique Fill2
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSFill2(v_in);
+	}
+}
+
+technique Fill3
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSFill3(v_in);
+	}
+}

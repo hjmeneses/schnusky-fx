@@ -6,11 +6,12 @@
 
 Plugin nativo para OBS Studio que ejecuta efectos multipase empaquetados como *packs*. Un pack es una carpeta con un `pack.json` y sus `.effect`; el plugin genera la interfaz, encadena los pases y **recarga en caliente** al guardar cambios. Agregar un efecto nuevo no requiere recompilar.
 
-Incluye cuatro packs:
+Incluye cinco packs:
 
 - **Schnusky Optical Bokeh**: simulador de lente con diafragma de N hojas, curvatura, swirl tipo Petzval, cat's eye, anamórfico, espejo catadióptrico, aberración esférica, anillos de cebolla, aberración cromática y aperturas PNG. Trae 8 presets.
 - **Tele de tubo**: cinescopio con rejilla de apertura, pantalla cilíndrica, hilos tensores y líneas que engordan con el brillo. Trae 7 presets: tres Trinitron, monitor de estudio, tele de los 60 y fósforo verde o ámbar. Se enciende y se apaga con un atajo.
 - **Lluvia digital**: columnas de caracteres que caen, con los estilos de las películas (1999 y 2003) o uno libre. También puede revelar la imagen y, con un mapa de profundidad, pasar por detrás de lo que está delante. Trae 6 presets.
+- **Títulos voladores**: tu texto llega desde el espacio y se va dejando una estela de luz hacia la cámara, como en los créditos de las películas de superhéroes de los 70. Hace créditos iniciales, finales y escudos de colores, y se dispara con un atajo. Trae 6 presets.
 - **Halación de película**: pack de ejemplo corto, para usarlo como plantilla.
 
 <img src="docs/obs-capture.png" alt="Captura de OBS: a la izquierda, puntos de luz convertidos en discos de bokeh de 9 hojas; a la derecha, halación roja alrededor de las luces y del texto" width="900">
@@ -213,6 +214,19 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 - **Costo:** por cuadro a 1080p en una GTX 1650 Ti, 1.1 ms en los estilos de película y 1.9 ms en el Libre con tres capas.
 - **Créditos:** glifos de la película de Rezmason/matrix (MIT); katakana y números de Noto Sans JP (OFL). Los avisos están en `data/packs/digital-rain/CREDITS.txt`.
 
+## Notas de Títulos voladores
+
+![Cuatro momentos: la pausa de lectura con el contorno de luz, la estela hacia la cámara, la llegada de los créditos finales y un escudo de colores con su estela](docs/flying-titles.jpg)
+
+*Pausa de lectura, salida de los créditos iniciales, llegada de los finales y escudo, dibujados con el plugin fuera de OBS.*
+
+- **Dónde ponerlo:** en una escena que contenga tu texto (o un PNG con transparencia), no en el texto directo: así el efecto tiene todo el lienzo para la estela.
+- **Reproducción:** en bucle; una vez, con la casilla *Disparar* o su atajo (Ajustes → Atajos, en la fuente que tiene el filtro); o a mano con *Progreso*. Cada cambio de la casilla empieza la secuencia desde el principio.
+- **La estela** es la suma de muchas copias de la letra que convergen en un punto. Tres pases encadenados (6 × 5 × 5) equivalen a 150 copias; con *Calidad* alta son 288. Otros tres hacen el relleno, a media resolución.
+- **Tipografía hueca:** para fuentes de contorno. La línea de la fuente es la luz, así que conserva sus esquinas y trazos dobles. Con ellas prueba una exposición de 3.
+- **Escudo:** cada forma de color se extruye por separado y conserva su color. *Se ve a través de la estela* ajusta cuánto se distingue el dibujo.
+- **Costo:** por cuadro a 1080p en una GTX 1650 Ti, unos 2.2 ms en la pausa de lectura, 2.6 ms con la estela y hasta 3.5 ms cuando llena la pantalla.
+
 ## Notas de Optical Bokeh
 
 - Corre a media resolución en seis pases: **prefiltro** (lee la fuente a su tamaño original, reconstruye las altas luces en cada lectura y calcula el CoC), dos **reducciones** (1/4 y 1/8 de resolución), **bokeh** (gather con kernel de diafragma), **limpieza** (promedia el ruido del gather) y **composición** (mezcla según el CoC y regresa a sRGB).
@@ -245,11 +259,12 @@ GPL-2.0-or-later, igual que libobs.
 
 A native OBS Studio plugin that runs multi-pass effects packaged as *packs*. A pack is a folder with a `pack.json` and its `.effect` files; the plugin builds the UI, chains the passes and **hot-reloads** when you save changes. Adding a new effect does not require recompiling.
 
-It ships with four packs:
+It ships with five packs:
 
 - **Schnusky Optical Bokeh**: a lens simulator with an N-blade aperture, blade curvature, Petzval-style swirl, cat's eye, anamorphic squeeze, catadioptric mirror, spherical aberration, onion rings, chromatic aberration and PNG apertures. It includes 8 presets.
 - **CRT television**: an aperture-grille tube with a cylindrical screen, damper wires and scanlines that widen with brightness. It includes 7 presets: three Trinitrons, a studio monitor, a 60s TV set and green or amber phosphor. It turns on and off with a hotkey.
 - **Digital rain**: falling columns of characters, in the style of the films (1999 and 2003) or a free one. It can also reveal the picture and, with a depth map, pass behind what is in front. It includes 6 presets.
+- **Flying titles**: your text arrives from space and leaves a streak of light toward the camera, as in the credits of 70s superhero films. It does opening credits, closing credits and color emblems, and it can be triggered with a hotkey. It includes 6 presets.
 - **Film halation**: a short example pack, meant to be used as a template.
 
 <img src="docs/obs-capture.png" alt="OBS capture: on the left, points of light turned into 9-blade bokeh discs; on the right, red halation around the lights and the text" width="900">
@@ -439,6 +454,19 @@ OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work 
 - **Depth:** it takes the Depth Contract map; [Schnusky Depth Engine](https://github.com/hjmeneses/schnusky-depth-engine) fills it in by itself. *Occlusion* passes the rain between the objects; *Bands* gives each distance its own size and brightness. *Spill* sets how much light reaches the edge of what covers it.
 - **Cost:** per frame at 1080p on a GTX 1650 Ti, 1.1 ms in the film styles and 1.9 ms in the Free style with three layers.
 - **Credits:** film glyphs from Rezmason/matrix (MIT); katakana and digits from Noto Sans JP (OFL). The notices are in `data/packs/digital-rain/CREDITS.txt`.
+
+### Flying titles notes
+
+<img src="docs/flying-titles.jpg" alt="Four moments: the reading pause with the outline of light, the streak toward the camera, the arrival of the closing credits and a color emblem with its streak" width="900">
+
+*Reading pause, exit of the opening credits, arrival of the closing credits and emblem, rendered with the plugin outside OBS.*
+
+- **Where to put it:** on a scene that holds your text (or a PNG with transparency), not on the text itself: that gives the effect the whole canvas for the streak.
+- **Playback:** in a loop; once, with the *Trigger* checkbox or its hotkey (Settings → Hotkeys, under the source that has the filter); or by hand with *Progress*. Every change of the checkbox starts the sequence from the beginning.
+- **The streak** is the sum of many copies of the letter converging on a point. Three chained passes (6 × 5 × 5) are worth 150 copies; with high *Quality* it is 288. Another three make the fill, at half resolution.
+- **Hollow typeface:** for outline fonts. The font's line is the light, so it keeps its corners and double strokes. Try an exposure of 3 with them.
+- **Emblem:** each color shape is extruded separately and keeps its color. *Shows through the streak* sets how clearly the drawing is seen.
+- **Cost:** per frame at 1080p on a GTX 1650 Ti, about 2.2 ms in the reading pause, 2.6 ms with the streak and up to 3.5 ms when it fills the screen.
 
 ### Optical Bokeh notes
 
