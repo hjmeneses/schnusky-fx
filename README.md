@@ -6,10 +6,11 @@
 
 Plugin nativo para OBS Studio que ejecuta efectos multipase empaquetados como *packs*. Un pack es una carpeta con un `pack.json` y sus `.effect`; el plugin genera la interfaz, encadena los pases y **recarga en caliente** al guardar cambios. Agregar un efecto nuevo no requiere recompilar.
 
-Incluye tres packs:
+Incluye cuatro packs:
 
 - **Schnusky Optical Bokeh**: simulador de lente con diafragma de N hojas, curvatura, swirl tipo Petzval, cat's eye, anamórfico, espejo catadióptrico, aberración esférica, anillos de cebolla, aberración cromática y aperturas PNG. Trae 8 presets.
 - **Tele de tubo**: cinescopio con rejilla de apertura, pantalla cilíndrica, hilos tensores y líneas que engordan con el brillo. Trae 7 presets: tres Trinitron, monitor de estudio, tele de los 60 y fósforo verde o ámbar. Se enciende y se apaga con un atajo.
+- **Lluvia digital**: columnas de caracteres que caen, con los estilos de las películas (1999 y 2003) o uno libre. También puede revelar la imagen y, con un mapa de profundidad, pasar por detrás de lo que está delante. Trae 6 presets.
 - **Halación de película**: pack de ejemplo corto, para usarlo como plantilla.
 
 <img src="docs/obs-capture.png" alt="Captura de OBS: a la izquierda, puntos de luz convertidos en discos de bokeh de 9 hojas; a la derecha, halación roja alrededor de las luces y del texto" width="900">
@@ -199,6 +200,19 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 - **Presets:** cambian todos los controles menos *Fuera de la pantalla* y *Encendida*. Los de un solo color no usan rejilla, porque esos tubos no la tenían.
 - **Costo:** 1.6 ms por cuadro a 1080p en una GTX 1650 Ti; apagada, 0.4 ms.
 
+## Notas de Lluvia digital
+
+![La lluvia en cuatro estilos: película 1999, película 2003, tres capas y una escena donde los caracteres pasan entre una columna y una persona](docs/digital-rain.jpg)
+
+*Presets Película 1999, Película 2003, Tupida (tres capas) y Entre los objetos, dibujados con el plugin fuera de OBS sobre la escena de prueba del [Depth Contract](https://github.com/hjmeneses/schnusky-depth).*
+
+- Trece pases: **lluvia** (los caracteres, sin color), **luz** a 1/2 de resolución, diez de **resplandor** (cinco desenfoques, cada uno del doble de ancho, de 1/2 a 1/16) y **composición** (colores, imagen y fondo).
+- **Estilos de película:** siguen el análisis de [Rezmason/matrix](https://github.com/Rezmason/matrix). Tienen sus propios controles; los de *Estilo Libre* no los cambian.
+- **Revela la imagen:** la fuente se ve a través de los caracteres. Con *Fondo transparente*, un texto queda hecho de lluvia.
+- **Profundidad:** acepta el mapa del Depth Contract; [Schnusky Depth Engine](https://github.com/hjmeneses/schnusky-depth-engine) lo llena solo. *Oclusión* pasa la lluvia entre los objetos; *Por bandas* le da a cada distancia su propio tamaño y brillo. *Derrame* ajusta cuánta luz alcanza la orilla de lo que la tapa.
+- **Costo:** por cuadro a 1080p en una GTX 1650 Ti, 1.1 ms en los estilos de película y 1.9 ms en el Libre con tres capas.
+- **Créditos:** glifos de la película de Rezmason/matrix (MIT); katakana y números de Noto Sans JP (OFL). Los avisos están en `data/packs/digital-rain/CREDITS.txt`.
+
 ## Notas de Optical Bokeh
 
 - Corre a media resolución en seis pases: **prefiltro** (lee la fuente a su tamaño original, reconstruye las altas luces en cada lectura y calcula el CoC), dos **reducciones** (1/4 y 1/8 de resolución), **bokeh** (gather con kernel de diafragma), **limpieza** (promedia el ruido del gather) y **composición** (mezcla según el CoC y regresa a sRGB).
@@ -231,10 +245,11 @@ GPL-2.0-or-later, igual que libobs.
 
 A native OBS Studio plugin that runs multi-pass effects packaged as *packs*. A pack is a folder with a `pack.json` and its `.effect` files; the plugin builds the UI, chains the passes and **hot-reloads** when you save changes. Adding a new effect does not require recompiling.
 
-It ships with three packs:
+It ships with four packs:
 
 - **Schnusky Optical Bokeh**: a lens simulator with an N-blade aperture, blade curvature, Petzval-style swirl, cat's eye, anamorphic squeeze, catadioptric mirror, spherical aberration, onion rings, chromatic aberration and PNG apertures. It includes 8 presets.
 - **CRT television**: an aperture-grille tube with a cylindrical screen, damper wires and scanlines that widen with brightness. It includes 7 presets: three Trinitrons, a studio monitor, a 60s TV set and green or amber phosphor. It turns on and off with a hotkey.
+- **Digital rain**: falling columns of characters, in the style of the films (1999 and 2003) or a free one. It can also reveal the picture and, with a depth map, pass behind what is in front. It includes 6 presets.
 - **Film halation**: a short example pack, meant to be used as a template.
 
 <img src="docs/obs-capture.png" alt="OBS capture: on the left, points of light turned into 9-blade bokeh discs; on the right, red halation around the lights and the text" width="900">
@@ -411,6 +426,19 @@ OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work 
 - **Motion:** per-line grain, line jitter, a hum bar (60 Hz mains against 59.94 Hz video, one round every 17 s) and a flicker of 3% at most. At 0 the picture stays still.
 - **Presets** change every control except *Outside the screen* and *Powered on*. The single-color ones use no grille, because those tubes had none.
 - **Cost:** 1.6 ms per frame at 1080p on a GTX 1650 Ti; 0.4 ms when off.
+
+### Digital rain notes
+
+<img src="docs/digital-rain.jpg" alt="The rain in four styles: 1999 film, 2003 films, three layers, and a scene where the characters pass between a column and a person" width="900">
+
+*Presets 1999 film, 2003 films, Dense (three layers) and Between the objects, rendered with the plugin outside OBS over the [Depth Contract](https://github.com/hjmeneses/schnusky-depth) test scene.*
+
+- Thirteen passes: **rain** (the characters, without color), **light** at 1/2 resolution, ten **glow** passes (five blurs, each twice as wide, from 1/2 to 1/16) and **composite** (colors, picture and background).
+- **Film styles** follow the analysis in [Rezmason/matrix](https://github.com/Rezmason/matrix). They have their own controls; the *Free style* ones do not change them.
+- **Reveals the picture:** the source shows through the characters. With *Transparent background*, a text ends up made of rain.
+- **Depth:** it takes the Depth Contract map; [Schnusky Depth Engine](https://github.com/hjmeneses/schnusky-depth-engine) fills it in by itself. *Occlusion* passes the rain between the objects; *Bands* gives each distance its own size and brightness. *Spill* sets how much light reaches the edge of what covers it.
+- **Cost:** per frame at 1080p on a GTX 1650 Ti, 1.1 ms in the film styles and 1.9 ms in the Free style with three layers.
+- **Credits:** film glyphs from Rezmason/matrix (MIT); katakana and digits from Noto Sans JP (OFL). The notices are in `data/packs/digital-rain/CREDITS.txt`.
 
 ### Optical Bokeh notes
 

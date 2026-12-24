@@ -1,0 +1,254 @@
+// Lluvia digital — pases 2 a 12: el resplandor.
+//
+// Cinco desenfoques gaussianos, cada uno del doble de ancho que el anterior y a la mitad de
+// tamano (1/2, 1/4, 1/8, 1/16 y 1/16). Cada nivel parte del anterior, que ya viene suave.
+// Los anchos y pesos son los de Rezmason/matrix (MIT), que trabaja a 1440 px de ancho.
+//
+// En los estilos de pelicula viaja el valor (r = lluvia, g = cabeza), porque su paleta se aplica
+// despues de sumar el resplandor; en el estilo Libre viaja el color.
+uniform texture2d image;
+uniform texture2d rain;
+uniform float2 rain_texel;
+uniform float2 image_texel;
+uniform float2 source_size;
+
+uniform int style;
+uniform int mode;
+uniform float4 rain_color;
+uniform float4 head_color;
+uniform float tint;
+uniform float glow_reach;
+
+uniform float4x4 ViewProj;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float luma(float3 c)
+{
+	return dot(c, float3(0.299, 0.587, 0.114));
+}
+
+// La fuente llega premultiplicada; aqui se usa con su color directo
+float4 picture(float2 uv)
+{
+	float4 s = image.SampleLevel(def_sampler, uv, 0.0);
+	return float4(s.a > 0.0 ? saturate(s.rgb / s.a) : float3(0.0, 0.0, 0.0), s.a);
+}
+
+// La imagen, tenida con el color de la lluvia
+float3 tinted(float3 c)
+{
+	return lerp(c, rain_color.rgb * luma(c) / max(luma(rain_color.rgb), 0.05), tint);
+}
+
+float3 light(float2 uv)
+{
+	float4 r = rain.SampleLevel(def_sampler, uv, 0.0);
+	if (style < 2) {
+		// 2003 solo deja pasar lo que brilla mas de 0.1
+		float thr = style == 0 ? 0.0 : 0.1;
+		return float3(r.r >= thr ? r.r : 0.0, r.g >= thr ? r.g : 0.0, 0.0);
+	}
+	if (mode == 0)
+		return rain_color.rgb * r.b + head_color.rgb * r.g;
+	float4 s = picture(uv);
+	return (tinted(s.rgb) * r.b + head_color.rgb * r.g) * s.a;
+}
+
+// Reduce a la mitad
+float4 PSLight(VertData v_in) : TARGET
+{
+	float2 o = rain_texel * 0.5;
+	float3 c = light(v_in.uv + float2(-o.x, -o.y)) + light(v_in.uv + float2(o.x, -o.y))
+	         + light(v_in.uv + float2(-o.x, o.y)) + light(v_in.uv + float2(o.x, o.y));
+	return float4(c * 0.25, 1.0);
+}
+
+// Sigma del nivel 0, en pixeles de la fuente
+float baseSigma()
+{
+	float size = style == 0 ? 0.6 : (style == 1 ? 0.4 : 0.5);
+	return 0.75 / size * max(source_size.x, source_size.y) / 1440.0 * glow_reach;
+}
+
+// 9 lecturas que cubren 3 sigmas por lado
+float4 blur(float2 uv, float2 dir, float sigma)
+{
+	float2 stride = dir * sigma * 0.75 / source_size;
+	float3 acc = float3(0.0, 0.0, 0.0);
+	float wsum = 0.0;
+	for (int i = -4; i <= 4; i++) {
+		float fi = float(i);
+		float w = exp(-0.28125 * fi * fi);
+		acc += image.SampleLevel(def_sampler, uv + stride * fi, 0.0).rgb * w;
+		wsum += w;
+	}
+	return float4(acc / wsum, 1.0);
+}
+
+// El nivel k agrega lo que le falta al anterior para llegar a su sigma: raiz(1 - 1/4) = 0.866
+float4 PSBlur0H(VertData v_in) : TARGET
+{
+	return blur(v_in.uv, float2(1.0, 0.0), baseSigma() * 1.0000);
+}
+
+float4 PSBlur0V(VertData v_in) : TARGET
+{
+	return blur(v_in.uv, float2(0.0, 1.0), baseSigma() * 1.0000);
+}
+
+float4 PSBlur1H(VertData v_in) : TARGET
+{
+	return blur(v_in.uv, float2(1.0, 0.0), baseSigma() * 1.7321);
+}
+
+float4 PSBlur1V(VertData v_in) : TARGET
+{
+	return blur(v_in.uv, float2(0.0, 1.0), baseSigma() * 1.7321);
+}
+
+float4 PSBlur2H(VertData v_in) : TARGET
+{
+	return blur(v_in.uv, float2(1.0, 0.0), baseSigma() * 3.4641);
+}
+
+float4 PSBlur2V(VertData v_in) : TARGET
+{
+	return blur(v_in.uv, float2(0.0, 1.0), baseSigma() * 3.4641);
+}
+
+float4 PSBlur3H(VertData v_in) : TARGET
+{
+	return blur(v_in.uv, float2(1.0, 0.0), baseSigma() * 6.9282);
+}
+
+float4 PSBlur3V(VertData v_in) : TARGET
+{
+	return blur(v_in.uv, float2(0.0, 1.0), baseSigma() * 6.9282);
+}
+
+float4 PSBlur4H(VertData v_in) : TARGET
+{
+	return blur(v_in.uv, float2(1.0, 0.0), baseSigma() * 13.8564);
+}
+
+float4 PSBlur4V(VertData v_in) : TARGET
+{
+	return blur(v_in.uv, float2(0.0, 1.0), baseSigma() * 13.8564);
+}
+
+technique Light
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSLight(v_in);
+	}
+}
+
+technique Blur0H
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBlur0H(v_in);
+	}
+}
+
+technique Blur0V
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBlur0V(v_in);
+	}
+}
+
+technique Blur1H
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBlur1H(v_in);
+	}
+}
+
+technique Blur1V
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBlur1V(v_in);
+	}
+}
+
+technique Blur2H
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBlur2H(v_in);
+	}
+}
+
+technique Blur2V
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBlur2V(v_in);
+	}
+}
+
+technique Blur3H
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBlur3H(v_in);
+	}
+}
+
+technique Blur3V
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBlur3V(v_in);
+	}
+}
+
+technique Blur4H
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBlur4H(v_in);
+	}
+}
+
+technique Blur4V
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBlur4V(v_in);
+	}
+}

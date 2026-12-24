@@ -1,0 +1,218 @@
+// Lluvia digital — ultimo pase: colores, resplandor, fondo y lo que queda delante de la lluvia.
+uniform texture2d image;
+uniform texture2d rain;
+uniform texture2d glow0;
+uniform texture2d glow1;
+uniform texture2d glow2;
+uniform texture2d glow3;
+uniform texture2d glow4;
+uniform float2 uv_size;
+uniform float elapsed_time;
+
+uniform int style;
+uniform int mode;
+uniform int layers;
+uniform float4 rain_color;
+uniform float4 head_color;
+uniform float tint;
+uniform float base_level;
+uniform float film_bloom;
+uniform float glow;
+uniform float glow_spill;
+uniform float background;
+uniform float transparent_bg;
+uniform float subject_light;
+
+uniform texture2d depth_map;
+uniform float depth_map_valid;
+uniform float depth_on;
+uniform float depth_mode;
+uniform float depth_invert;
+uniform float depth_gamma;
+uniform float depth_edge_bias;
+uniform float depth_soft;
+uniform float rain_near;
+uniform float rain_far;
+uniform float film_depth;
+
+uniform float4x4 ViewProj;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float luma(float3 c)
+{
+	return dot(c, float3(0.299, 0.587, 0.114));
+}
+
+// La fuente llega premultiplicada; aqui se usa con su color directo
+float4 picture(float2 uv)
+{
+	float4 s = image.SampleLevel(def_sampler, uv, 0.0);
+	return float4(s.a > 0.0 ? saturate(s.rgb / s.a) : float3(0.0, 0.0, 0.0), s.a);
+}
+
+// La imagen, tenida con el color de la lluvia
+float3 tinted(float3 c)
+{
+	return lerp(c, rain_color.rgb * luma(c) / max(luma(rain_color.rgb), 0.05), tint);
+}
+
+float hash21(float2 p)
+{
+	float3 p3 = frac(float3(p.x, p.y, p.x) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return frac((p3.x + p3.y) * p3.z);
+}
+
+// Paletas: 1999 = hsl(0.4, 0.8, 0 / 0.5 / 1); 2003 = hsl(0.3, 0.9, l) en l = 0, 0.2, 0.7, 0.8
+float3 filmPalette(float x)
+{
+	x = saturate(x);
+	if (style == 0) {
+		float3 mid = float3(0.1, 0.9, 0.42);
+		return x < 0.5 ? mid * (x / 0.5) : lerp(mid, float3(1.0, 1.0, 1.0), (x - 0.5) / 0.5);
+	}
+	float3 c1 = float3(0.092, 0.38, 0.02);
+	float3 c2 = float3(0.538, 0.97, 0.43);
+	float3 c3 = float3(0.692, 0.98, 0.62);
+	if (x < 0.2)
+		return c1 * (x / 0.2);
+	if (x < 0.7)
+		return lerp(c1, c2, (x - 0.2) / 0.5);
+	return lerp(c2, c3, saturate((x - 0.7) / 0.1));
+}
+
+// ---- Profundidad (Depth Contract v1: 1 = cerca) -------------------------------------------------
+
+bool depthActive()
+{
+	return depth_on > 0.5 && depth_map_valid > 0.5;
+}
+
+float sceneDepth(float2 uv)
+{
+	float2 rg = depth_map.SampleLevel(def_sampler, uv, 0.0).rg;
+	float d = (rg.r * 65280.0 + rg.g * 255.0) / 65535.0;
+	if (depth_invert > 0.5)
+		d = 1.0 - d;
+	return pow(saturate(d), max(depth_gamma, 0.01));
+}
+
+// Cuanto se ve un elemento a profundidad z sobre una escena a profundidad d
+float depthVis(float z, float d)
+{
+	float k = max(depth_soft, 0.0001);
+	return smoothstep(-k, k, z + depth_edge_bias - d);
+}
+
+// Profundidad de la capa L (0 = delantera) cuando hay n capas
+float layerDepth(float L, float n)
+{
+	return n > 1.5 ? lerp(rain_near, rain_far, L / (n - 1.0)) : rain_near;
+}
+
+// La lluvia sin escalones. OBS dibuja este pase al tamano que tiene la fuente en la escena: si es mas
+// chica que la original, se promedian los pixeles que caen en cada uno. A tamano real no cambia nada.
+float4 rainAt(float2 uv)
+{
+	float2 o = max(fwidth(uv) - 1.02 / uv_size, 0.0) * 0.25;
+	return (rain.SampleLevel(def_sampler, uv + float2(-o.x, -o.y), 0.0)
+	      + rain.SampleLevel(def_sampler, uv + float2(o.x, -o.y), 0.0)
+	      + rain.SampleLevel(def_sampler, uv + float2(-o.x, o.y), 0.0)
+	      + rain.SampleLevel(def_sampler, uv + float2(o.x, o.y), 0.0)) * 0.25;
+}
+
+float max3(float3 c)
+{
+	return max(c.r, max(c.g, c.b));
+}
+
+float4 PSComposite(VertData v_in) : TARGET
+{
+	float2 uv = v_in.uv;
+	float4 src = picture(uv);
+	float4 r = rainAt(uv);
+
+	// Pesos de Rezmason: raiz cubica de 0.9, 0.8, 0.7, 0.6 y 0.5
+	float3 near_halo = glow0.SampleLevel(def_sampler, uv, 0.0).rgb * 0.96549
+	                 + glow1.SampleLevel(def_sampler, uv, 0.0).rgb * 0.92832;
+	float3 halo = glow2.SampleLevel(def_sampler, uv, 0.0).rgb * 0.88790
+	            + glow3.SampleLevel(def_sampler, uv, 0.0).rgb * 0.84343
+	            + glow4.SampleLevel(def_sampler, uv, 0.0).rgb * 0.79370;
+	// Al revelar la imagen, el resplandor pegado al trazo taparia los huecos y no se leeria el caracter
+	halo += near_halo * (mode == 1 ? 0.25 : 1.0);
+
+	// Lo que esta delante de toda la lluvia. El resplandor se derrama sobre su orilla.
+	float front = 0.0;
+	if (depthActive()) {
+		float d = sceneDepth(uv);
+		if (style < 2)
+			front = 1.0 - depthVis(film_depth, d);
+		else if (depth_mode < 0.5)
+			front = 1.0 - depthVis(layerDepth(0.0, float(clamp(layers, 1, 3))), d);
+	}
+	halo *= 1.0 - front * (1.0 - glow_spill);
+
+	float3 rgb; // premultiplicado
+	float a;
+	if (style < 2) {
+		halo *= (style == 0 ? 0.75 : 0.7) * film_bloom;
+		float3 cursorRGB = style == 0 ? float3(0.32, 1.0, 0.49) : float3(0.756, 1.0, 0.46);
+		float cursorK = style == 0 ? 3.0 : 2.0;
+		float dith = hash21(uv * uv_size + frac(elapsed_time) * 61.0) * 0.05 / 3.0;
+		rgb = filmPalette(r.r + halo.r - dith) + min(cursorRGB * cursorK * (r.g + halo.g), 1.0);
+		a = saturate(max3(rgb));
+		if (mode == 1) {
+			// La luz de la lluvia hace de ventana a la imagen; base_level deja ver todos los glifos
+			float win = max(saturate(a * 1.4), base_level * r.a);
+			rgb = (tinted(src.rgb) * win + cursorRGB * min(r.g, 1.0) * 0.6) * src.a;
+			a = saturate(win + r.g) * src.a;
+		}
+	} else {
+		halo *= glow * 0.35; // los colores ya son plenos: con la suma entera las cabezas se queman
+		float cover = saturate(max3(halo));
+		if (mode == 0) {
+			rgb = rain_color.rgb * r.r + head_color.rgb * r.g + halo;
+			a = r.a + cover * (1.0 - r.a);
+		} else {
+			rgb = (tinted(src.rgb) * r.r + head_color.rgb * r.g) * src.a + halo;
+			a = r.a * src.a + cover * (1.0 - r.a * src.a);
+		}
+	}
+
+	// Fondo: la imagen atenuada sobre negro opaco, o desvanecida hacia transparente
+	float level = lerp(background, 1.0, front * subject_light);
+	bool clear_bg = transparent_bg > 0.5;
+	float3 bg = src.rgb * src.a * level; // premultiplicado
+	float bgA = clear_bg ? src.a * level : 1.0;
+
+	// OBS mezcla la salida del filtro con alfa directo
+	float oa = a + bgA * (1.0 - a);
+	return float4((rgb + bg * (1.0 - a)) / max(oa, 0.0001), oa);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSComposite(v_in);
+	}
+}
