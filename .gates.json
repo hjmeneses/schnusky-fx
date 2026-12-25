@@ -1,4 +1,8 @@
 {
+  "smoke": [
+    "filter:schnusky_fx_filter",
+    "transition:schnusky_fx_transition"
+  ],
   "forbid": [
     {
       "why": "OBS 33 quitó gs_image_file_t: usar gs_image_file_ex_*",

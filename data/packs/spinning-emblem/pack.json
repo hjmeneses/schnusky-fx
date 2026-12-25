@@ -1,0 +1,72 @@
+{
+  "id": "spinning-emblem",
+  "type": "transition",
+  "name": { "es-MX": "Emblema giratorio", "en-US": "Spinning emblem" },
+  "version": "0.1.0",
+  "author": "SchnuskySoft",
+  "description": {
+    "es-MX": "Transición como en las series de superhéroes de los 60: la escena gira cada vez más rápido, cambia a la nueva en pleno giro y frena, mientras una silueta se acerca a la cámara. Prueba con una duración de 1500 ms.",
+    "en-US": "Transition from 60s superhero TV: the scene spins faster and faster, switches to the new one mid-spin and slows down while a silhouette comes toward the camera. Try a duration of 1500 ms."
+  },
+  "params": [
+    { "id": "shape", "type": "list", "default": 0, "group": { "es-MX": "Silueta", "en-US": "Silhouette" },
+      "label": { "es-MX": "Forma", "en-US": "Shape" },
+      "options": [
+        { "value": 0, "label": { "es-MX": "Murciélago", "en-US": "Bat" } },
+        { "value": 1, "label": { "es-MX": "Estrella", "en-US": "Star" } },
+        { "value": 2, "label": { "es-MX": "Imagen", "en-US": "Image" } },
+        { "value": 3, "label": { "es-MX": "Ninguna (solo el giro)", "en-US": "None (spin only)" } }
+      ] },
+    { "id": "emblem_image", "type": "image", "group": { "es-MX": "Silueta", "en-US": "Silhouette" },
+      "label": { "es-MX": "Imagen", "en-US": "Image" },
+      "tooltip": { "es-MX": "PNG con transparencia; conserva sus colores. Se usa con Forma = Imagen; si no hay archivo, sale el murciélago.", "en-US": "PNG with transparency; it keeps its colors. Used with Shape = Image; without a file, the bat shows up." } },
+    { "id": "emblem_color", "type": "color", "default": "#FF050508", "group": { "es-MX": "Silueta", "en-US": "Silhouette" },
+      "label": { "es-MX": "Color", "en-US": "Color" },
+      "tooltip": { "es-MX": "La opacidad también se aplica a la imagen.", "en-US": "The opacity also applies to the image." } },
+    { "id": "emblem_size", "type": "float", "min": 0, "max": 100, "step": 1, "default": 30, "suffix": " %", "group": { "es-MX": "Silueta", "en-US": "Silhouette" },
+      "label": { "es-MX": "Tamaño al empezar y terminar", "en-US": "Size at start and end" },
+      "tooltip": { "es-MX": "Porcentaje de la altura de la pantalla.", "en-US": "Percentage of the screen height." } },
+    { "id": "peak_size", "type": "float", "min": 20, "max": 300, "step": 1, "default": 100, "suffix": " %", "group": { "es-MX": "Silueta", "en-US": "Silhouette" },
+      "label": { "es-MX": "Tamaño a la mitad", "en-US": "Size at the middle" } },
+    { "id": "points", "type": "float", "min": 3, "max": 12, "step": 1, "default": 5, "group": { "es-MX": "Silueta", "en-US": "Silhouette" },
+      "label": { "es-MX": "Puntas de la estrella", "en-US": "Star points" } },
+    { "id": "star_depth", "type": "float", "min": 0, "max": 1, "step": 0.01, "default": 0.35, "group": { "es-MX": "Silueta", "en-US": "Silhouette" },
+      "label": { "es-MX": "Grosor de las puntas", "en-US": "Point thickness" } },
+
+    { "id": "halo_strength", "type": "float", "min": 0, "max": 1, "step": 0.01, "default": 0.5, "group": { "es-MX": "Halo", "en-US": "Halo" },
+      "label": { "es-MX": "Intensidad", "en-US": "Strength" },
+      "tooltip": { "es-MX": "Separa la silueta de una escena oscura. Con un color negro es una sombra.", "en-US": "Separates the silhouette from a dark scene. With a black color it becomes a shadow." } },
+    { "id": "halo_color", "type": "color", "default": "#FFFFE9A8", "group": { "es-MX": "Halo", "en-US": "Halo" },
+      "label": { "es-MX": "Color", "en-US": "Color" } },
+    { "id": "halo_size", "type": "float", "min": 1, "max": 20, "step": 0.5, "default": 6, "suffix": " %", "group": { "es-MX": "Halo", "en-US": "Halo" },
+      "label": { "es-MX": "Tamaño", "en-US": "Size" },
+      "tooltip": { "es-MX": "Porcentaje del tamaño de la silueta.", "en-US": "Percentage of the silhouette size." } },
+
+    { "id": "spin_turns", "type": "float", "min": -20, "max": 20, "step": 1, "default": 3, "group": { "es-MX": "Giro", "en-US": "Spin" },
+      "label": { "es-MX": "Vueltas", "en-US": "Turns" },
+      "tooltip": { "es-MX": "Negativo gira al revés. Usa números enteros: con otros, la escena nueva termina inclinada y salta.", "en-US": "Negative spins the other way. Use whole numbers: with others, the new scene ends tilted and jumps." } },
+    { "id": "blur_deg", "type": "float", "min": 0, "max": 180, "step": 1, "default": 25, "suffix": "°", "group": { "es-MX": "Giro", "en-US": "Spin" },
+      "label": { "es-MX": "Desenfoque circular", "en-US": "Circular blur" } },
+    { "id": "zoom_part", "type": "float", "min": 2, "max": 30, "step": 1, "default": 10, "suffix": " %", "group": { "es-MX": "Giro", "en-US": "Spin" },
+      "label": { "es-MX": "Duración del acercamiento", "en-US": "Zoom duration" },
+      "tooltip": { "es-MX": "Parte de la transición que usa para acercarse antes de girar, y para alejarse al final.", "en-US": "Share of the transition spent zooming in before the spin, and out at the end." } }
+  ],
+  "passes": [
+    { "effect": "spin.effect", "technique": "Scene", "output": "spin", "inputs": { "source_a": "source_a", "source_b": "source_b" } },
+    { "effect": "spin.effect", "technique": "Blur", "output": "spin2", "inputs": { "image": "spin" } },
+    { "effect": "composite.effect", "technique": "Mask", "output": "mask", "scale": 0.125, "format": "r16f", "inputs": {} },
+    { "effect": "composite.effect", "technique": "BlurH", "output": "halo_h", "scale": 0.125, "format": "r16f", "inputs": { "image": "mask" } },
+    { "effect": "composite.effect", "technique": "BlurV", "output": "halo", "scale": 0.125, "format": "r16f", "inputs": { "image": "halo_h" } },
+    { "effect": "composite.effect", "inputs": { "image": "spin2", "halo": "halo" } }
+  ],
+  "presets": [
+    { "name": { "es-MX": "Murciélago", "en-US": "Bat" },
+      "values": { "shape": 0, "emblem_color": "#FF050508", "emblem_size": 30, "peak_size": 100, "halo_strength": 0.5, "halo_color": "#FFFFE9A8", "halo_size": 6, "spin_turns": 3, "blur_deg": 25, "zoom_part": 10 } },
+    { "name": { "es-MX": "Estrella dorada", "en-US": "Golden star" },
+      "values": { "shape": 1, "emblem_color": "#FFFFC61A", "points": 5, "star_depth": 0.35, "emblem_size": 10, "peak_size": 85, "halo_strength": 0.7, "halo_color": "#FF000000", "halo_size": 7, "spin_turns": -2, "blur_deg": 20, "zoom_part": 10 } },
+    { "name": { "es-MX": "Vértigo", "en-US": "Vertigo" },
+      "values": { "shape": 3, "spin_turns": 6, "blur_deg": 90, "zoom_part": 15 } },
+    { "name": { "es-MX": "Media vuelta suave", "en-US": "Gentle turn" },
+      "values": { "shape": 3, "spin_turns": 1, "blur_deg": 12, "zoom_part": 20 } }
+  ]
+}

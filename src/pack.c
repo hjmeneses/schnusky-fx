@@ -123,7 +123,8 @@ static bool reserved_identifier(const char *id)
 					 "elapsed_time", "source_size", "sample",    "input",
 					 "frame_time",   "output",      "half",      "texture",
 					 "filter",       "smooth",      "flat",      "common",
-					 "active",       "pass",        "technique", NULL};
+					 "active",       "pass",        "technique", "transition_time",
+					 "source_a",     "source_b",    NULL};
 	for (const char **r = reserved; *r; r++)
 		if (strcmp(*r, id) == 0)
 			return true;
@@ -208,6 +209,12 @@ static bool parse_param(struct fx_pack *pack, struct fx_param *p, obs_data_t *d,
 		return false;
 	}
 
+	if (p->type == FX_SWITCH && pack->kind == FX_KIND_TRANSITION) {
+		/* el atajo se registra en la fuente que tiene el filtro, y una transición ya tiene el suyo en OBS */
+		*error = fx_strdup_printf("parámetro '%s': una transición no puede tener 'switch'", id);
+		return false;
+	}
+
 	p->label = loc_string(d, "label");
 	if (!p->label)
 		p->label = bstrdup(id);
@@ -274,12 +281,20 @@ static bool is_prev(const char *texture)
 	return strncmp(texture, FX_PREV_PREFIX, strlen(FX_PREV_PREFIX)) == 0;
 }
 
+/* las imágenes que da OBS: dependen de si el pack es un filtro o una transición */
+static bool is_scene_texture(const struct fx_pack *pack, const char *name)
+{
+	if (pack->kind == FX_KIND_TRANSITION)
+		return strcmp(name, FX_SOURCE_A_TEXTURE) == 0 || strcmp(name, FX_SOURCE_B_TEXTURE) == 0;
+	return strcmp(name, FX_SOURCE_TEXTURE) == 0 || strcmp(name, FX_SOURCE_FULL_TEXTURE) == 0;
+}
+
 static bool texture_name_known(const struct fx_pack *pack, size_t pass_idx, const char *name)
 {
 	/* puede nombrar un pase posterior: se revisa al final, en link_history */
 	if (is_prev(name))
 		return true;
-	if (strcmp(name, FX_SOURCE_TEXTURE) == 0 || strcmp(name, FX_SOURCE_FULL_TEXTURE) == 0)
+	if (is_scene_texture(pack, name))
 		return true;
 	for (size_t j = 0; j < pass_idx; j++)
 		if (strcmp(pack->passes[j].output, name) == 0)
@@ -310,7 +325,7 @@ static bool parse_pass(struct fx_pack *pack, size_t idx, obs_data_t *d, char **e
 
 	const char *out = obs_data_get_string(d, "output");
 	p->output = *out ? bstrdup(out) : fx_strdup_printf("pass%zu", idx);
-	if (strcmp(p->output, FX_SOURCE_TEXTURE) == 0 || strcmp(p->output, FX_SOURCE_FULL_TEXTURE) == 0) {
+	if (is_scene_texture(pack, p->output)) {
 		*error = fx_strdup_printf("pase %zu: '%s' es un nombre reservado", idx, p->output);
 		return false;
 	}
@@ -341,7 +356,16 @@ static bool parse_pass(struct fx_pack *pack, size_t idx, obs_data_t *d, char **e
 		return false;
 	}
 
-	if (n == 0) {
+	if (n == 0 && idx == 0 && pack->kind == FX_KIND_TRANSITION) {
+		/* por defecto, el primer pase de una transición recibe las dos escenas */
+		static const char *scenes[] = {FX_SOURCE_A_TEXTURE, FX_SOURCE_B_TEXTURE};
+		p->inputs = bzalloc(sizeof(struct fx_input) * 2);
+		p->input_count = 2;
+		for (size_t i = 0; i < 2; i++) {
+			p->inputs[i].uniform = bstrdup(scenes[i]);
+			p->inputs[i].texture = bstrdup(scenes[i]);
+		}
+	} else if (n == 0) {
 		/* por defecto: image = salida del pase anterior (o la fuente) */
 		p->inputs = bzalloc(sizeof(struct fx_input));
 		p->input_count = 1;
@@ -355,8 +379,10 @@ static bool parse_pass(struct fx_pack *pack, size_t idx, obs_data_t *d, char **e
 			const char *tex = obs_data_item_get_string(it);
 			if (!valid_identifier(uni) || !texture_name_known(pack, idx, tex)) {
 				*error = fx_strdup_printf("pase %zu: entrada '%s' -> '%s' inválida "
-							  "(debe ser 'source' o la salida de un pase anterior)",
-							  idx, uni, tex);
+							  "(debe ser %s o la salida de un pase anterior)",
+							  idx, uni, tex,
+							  pack->kind == FX_KIND_TRANSITION ? "'source_a', 'source_b'"
+											   : "'source'");
 				obs_data_item_release(&it);
 				obs_data_release(inputs);
 				p->input_count = i;
@@ -415,6 +441,13 @@ struct fx_pack *fx_pack_load(const char *dir, char **error)
 		goto done;
 	}
 	pack->id = bstrdup(id);
+	const char *type = obs_data_get_string(root, "type");
+	if (strcmp(type, "transition") == 0) {
+		pack->kind = FX_KIND_TRANSITION;
+	} else if (*type && strcmp(type, "filter") != 0) {
+		err = fx_strdup_printf("tipo de pack desconocido '%s' (usa filter o transition)", type);
+		goto done;
+	}
 	pack->name = loc_string(root, "name");
 	if (!pack->name)
 		pack->name = bstrdup(id);
@@ -655,6 +688,7 @@ uint64_t fx_dir_signature(const char *dir)
 
 struct fx_entry {
 	char *id, *name, *dir;
+	enum fx_pack_kind kind;
 	bool user;
 };
 
@@ -687,6 +721,7 @@ static void add_entry(const struct fx_pack *pack, bool user)
 			bfree(reg.entries[i].dir);
 			reg.entries[i].name = bstrdup(pack->name);
 			reg.entries[i].dir = bstrdup(pack->dir);
+			reg.entries[i].kind = pack->kind;
 			reg.entries[i].user = user;
 			return;
 		}
@@ -696,6 +731,7 @@ static void add_entry(const struct fx_pack *pack, bool user)
 	e->id = bstrdup(pack->id);
 	e->name = bstrdup(pack->name);
 	e->dir = bstrdup(pack->dir);
+	e->kind = pack->kind;
 	e->user = user;
 }
 
@@ -780,11 +816,12 @@ size_t fx_registry_count(void)
 	return n;
 }
 
-void fx_registry_enum(fx_registry_cb cb, void *param)
+void fx_registry_enum(enum fx_pack_kind kind, fx_registry_cb cb, void *param)
 {
 	pthread_mutex_lock(&reg.lock);
 	for (size_t i = 0; i < reg.count; i++)
-		cb(param, reg.entries[i].id, reg.entries[i].name, reg.entries[i].user);
+		if (reg.entries[i].kind == kind)
+			cb(param, reg.entries[i].id, reg.entries[i].name, reg.entries[i].user);
 	pthread_mutex_unlock(&reg.lock);
 }
 

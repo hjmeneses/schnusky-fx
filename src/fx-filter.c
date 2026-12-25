@@ -1,5 +1,5 @@
 /*
- * Schnusky FX Engine — filtro de video multipase que ejecuta packs.
+ * Schnusky FX Engine — filtro y transición multipase que ejecutan packs.
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * Flujo por cuadro:
@@ -8,6 +8,9 @@
  *   2. Las texturas de parámetros (otras fuentes, imágenes) se preparan.
  *   3. Cada pase del pack dibuja a su propia textura (con su escala y
  *      formato); el último pase dibuja directamente en la salida.
+ *
+ * La transición hace lo mismo, pero en el paso 1 OBS le entrega las dos
+ * escenas ("source_a" y "source_b") y los pases leen transition_time.
  *
  * Uniforms que el motor llena automáticamente si el .effect los declara:
  *   uv_size, uv_pixel_interval   tamaño del pase actual
@@ -18,6 +21,7 @@
  *   frame_time                   segundos desde el cuadro anterior de este filtro
  *   <interruptor>_time           segundos desde que cambió el interruptor
  *   <interruptor>_before         segundos que duró el estado anterior
+ *   transition_time              avance de la transición, de 0 a 1
  */
 #include <obs-module.h>
 #include <graphics/image-file.h>
@@ -37,6 +41,7 @@
 #define S_PRESET "preset"
 #define S_MAX_RES "max_resolution"
 #define DEFAULT_PACK "optical-bokeh"
+#define DEFAULT_TRANSITION "spinning-emblem"
 #define GROUP_PREFIX "grp."
 #define HOT_RELOAD_INTERVAL 0.75f
 #define RELEASE_AFTER 10.0f /* segundos sin dibujarse antes de soltar la memoria de video */
@@ -70,6 +75,7 @@ struct fx_trash {
 
 struct fx_filter {
 	obs_source_t *context;
+	enum fx_pack_kind kind; /* filtro o transición: es la misma estructura */
 	pthread_mutex_t lock;
 
 	char *pack_id;
@@ -93,6 +99,13 @@ struct fx_filter {
 	gs_texture_t *full_tex;     /* fuente a tamaño original, solo durante fx_render */
 	struct fx_trash *trash;
 	int max_res; /* lado corto máximo de proceso; 0 = original */
+
+	/* transición */
+	gs_texture_t *scene[2]; /* las dos escenas, solo durante el dibujo */
+	gs_texture_t *blank;    /* transparente, por si falta una de las dos */
+	float progress;
+	bool restart;      /* empezó otra: sin memoria de la anterior */
+	bool images_dirty; /* imágenes por cargar antes de que haga falta dibujarlas */
 
 	float elapsed;
 	float check_timer;
@@ -295,6 +308,13 @@ static void apply_settings(struct fx_filter *f, obs_data_t *settings, bool force
 			dstr_printf(&d, "%s '%s'", T("Status.PackNotFound"), pack_id);
 			err = d.array;
 		}
+		if (pack && pack->kind != f->kind) {
+			struct dstr d = {0};
+			dstr_printf(&d, "'%s': %s", pack_id, T("Status.WrongKind"));
+			err = d.array;
+			fx_pack_free(pack);
+			pack = NULL;
+		}
 		bfree(f->pack_dir);
 		f->pack_dir = dir;
 
@@ -317,6 +337,7 @@ static void apply_settings(struct fx_filter *f, obs_data_t *settings, bool force
 	if (f->pack) {
 		fx_pack_set_defaults(f->pack, settings);
 		read_values(f, settings);
+		f->images_dirty = true;
 	}
 }
 
@@ -495,12 +516,13 @@ static void set_vec2(gs_effect_t *e, const char *name, float x, float y)
 	}
 }
 
-static void bind_texture(gs_effect_t *e, const char *name, gs_texture_t *tex)
+/* blank: lo que se lee si no hay textura (sin ella, OpenGL da negro opaco y D3D transparente) */
+static void bind_texture(gs_effect_t *e, const char *name, gs_texture_t *tex, gs_texture_t *blank)
 {
 	char buf[160];
 	gs_eparam_t *p = gs_effect_get_param_by_name(e, name);
 	if (p)
-		gs_effect_set_texture(p, tex);
+		gs_effect_set_texture(p, tex ? tex : blank);
 
 	float w = tex ? (float)gs_texture_get_width(tex) : 1.0f;
 	float h = tex ? (float)gs_texture_get_height(tex) : 1.0f;
@@ -521,7 +543,7 @@ static void bind_params(struct fx_filter *f, gs_effect_t *e)
 		struct fx_value *v = &f->values[i];
 
 		if (p->type == FX_SOURCE || p->type == FX_IMAGE) {
-			bind_texture(e, p->id, v->tex);
+			bind_texture(e, p->id, v->tex, f->blank);
 			continue;
 		}
 
@@ -634,6 +656,26 @@ static gs_texture_t *downscale(struct fx_filter *f, gs_texture_t *tex, uint32_t 
 	return tex;
 }
 
+static void load_image_param(const struct fx_pack *pack, struct fx_value *v)
+{
+	char *path = fx_pack_path(pack, v->str ? v->str : "");
+	if (!v->image_path || strcmp(v->image_path, path) != 0) {
+		gs_image_file_ex_free(&v->image);
+		memset(&v->image, 0, sizeof(v->image));
+		bfree(v->image_path);
+		v->image_path = bstrdup(path);
+		if (*path) {
+			gs_image_file_ex_init(&v->image, path, GS_IMAGE_ALPHA_PREMULTIPLY);
+			gs_image_file_ex_init_texture(&v->image);
+			if (!v->image.loaded)
+				blog(LOG_WARNING, "[schnusky-fx] no se pudo cargar la imagen %s", path);
+		}
+	}
+	if (v->image.loaded)
+		v->tex = v->image.texture;
+	bfree(path);
+}
+
 static void prepare_param_textures(struct fx_filter *f, obs_source_t *parent)
 {
 	struct fx_pack *pack = f->pack;
@@ -672,22 +714,7 @@ static void prepare_param_textures(struct fx_filter *f, obs_source_t *parent)
 			obs_source_release(s);
 
 		} else if (p->type == FX_IMAGE) {
-			char *path = fx_pack_path(pack, v->str ? v->str : "");
-			if (!v->image_path || strcmp(v->image_path, path) != 0) {
-				gs_image_file_ex_free(&v->image);
-				memset(&v->image, 0, sizeof(v->image));
-				bfree(v->image_path);
-				v->image_path = bstrdup(path);
-				if (*path) {
-					gs_image_file_ex_init(&v->image, path, GS_IMAGE_ALPHA_PREMULTIPLY);
-					gs_image_file_ex_init_texture(&v->image);
-					if (!v->image.loaded)
-						blog(LOG_WARNING, "[schnusky-fx] no se pudo cargar la imagen %s", path);
-				}
-			}
-			if (v->image.loaded)
-				v->tex = v->image.texture;
-			bfree(path);
+			load_image_param(pack, v);
 		}
 	}
 }
@@ -695,6 +722,10 @@ static void prepare_param_textures(struct fx_filter *f, obs_source_t *parent)
 static gs_texture_t *lookup_texture(struct fx_filter *f, size_t pass_idx, const char *name, gs_texture_t *src_tex,
 				    gs_texture_t **outs)
 {
+	if (f->kind == FX_KIND_TRANSITION && strcmp(name, FX_SOURCE_A_TEXTURE) == 0)
+		return f->scene[0];
+	if (f->kind == FX_KIND_TRANSITION && strcmp(name, FX_SOURCE_B_TEXTURE) == 0)
+		return f->scene[1];
 	if (strcmp(name, FX_SOURCE_TEXTURE) == 0)
 		return src_tex;
 	if (strcmp(name, FX_SOURCE_FULL_TEXTURE) == 0)
@@ -718,8 +749,11 @@ static void setup_pass(struct fx_filter *f, size_t i, gs_effect_t *e, uint32_t o
 	set_vec2(e, "source_size", (float)w, (float)h);
 	set_float(e, "elapsed_time", f->elapsed);
 	set_float(e, "frame_time", f->frame_time);
+	if (f->kind == FX_KIND_TRANSITION)
+		set_float(e, "transition_time", f->progress);
 	for (size_t k = 0; k < pass->input_count; k++)
-		bind_texture(e, pass->inputs[k].uniform, lookup_texture(f, i, pass->inputs[k].texture, src_tex, outs));
+		bind_texture(e, pass->inputs[k].uniform, lookup_texture(f, i, pass->inputs[k].texture, src_tex, outs),
+			     f->blank);
 	bind_params(f, e);
 }
 
@@ -755,6 +789,75 @@ static bool switched_off(const struct fx_filter *f)
 	size_t i = 0;
 	const struct fx_param *p = fx_pack_find_switch(f->pack, &i);
 	return p && p->settle > 0.0 && f->values[i].num == 0.0 && f->values[i].since > (float)p->settle;
+}
+
+/* Dibuja la cadena de pases. w x h es la salida; pw x ph, el tamaño de proceso. Los packs escriben sRGB: en
+ * un lienzo de 10 bits o HDR, que guarda luz lineal, el último pase va a una textura y de ahí se convierte. */
+static void run_passes(struct fx_filter *f, gs_texture_t *src_tex, uint32_t w, uint32_t h, uint32_t pw, uint32_t ph,
+		       bool idle)
+{
+	const struct fx_pack *pack = f->pack;
+	size_t n = pack->pass_count;
+	gs_texture_t *outs[32] = {0};
+	if (n > 32)
+		n = 32;
+
+	const bool linear = gs_get_color_space() != GS_CS_SRGB;
+	const bool indirect = linear || pw != w || ph != h;
+	const bool prev_srgb = gs_framebuffer_srgb_enabled();
+	gs_enable_framebuffer_srgb(false);
+
+	for (size_t i = 0; i < n; i++) {
+		const struct fx_pass *pass = &pack->passes[i];
+		gs_effect_t *e = f->effects[i];
+		bool last = i + 1 == n;
+
+		if (idle && !last)
+			continue;
+
+		if (last && !indirect) {
+			/* el último pase dibuja directo en la salida */
+			setup_pass(f, i, e, w, h, w, h, src_tex, outs);
+			draw_pass(e, pass->technique, w, h);
+			break;
+		}
+
+		/* indirecto: el último pase va a out_tr a pw x ph y se pasa a la salida abajo */
+		float scale = last ? 1.0f : pass->scale;
+		uint32_t ow = (uint32_t)fmaxf(1.0f, roundf(pw * scale));
+		uint32_t oh = (uint32_t)fmaxf(1.0f, roundf(ph * scale));
+		if (last && !f->out_tr)
+			f->out_tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+		gs_texrender_t *tr = last ? f->out_tr : f->pass_tr[i];
+		gs_texrender_reset(tr);
+		gs_blend_state_push();
+		gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+		if (gs_texrender_begin(tr, ow, oh)) {
+			struct vec4 clear;
+			vec4_zero(&clear);
+			gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
+			gs_ortho(0.0f, (float)ow, 0.0f, (float)oh, -100.0f, 100.0f);
+			setup_pass(f, i, e, ow, oh, pw, ph, src_tex, outs);
+			draw_pass(e, pass->technique, ow, oh);
+			gs_texrender_end(tr);
+			outs[i] = gs_texrender_get_texture(tr);
+			f->drawn[i] = true;
+		}
+		gs_blend_state_pop();
+	}
+
+	if (indirect && n > 0 && outs[n - 1]) {
+		gs_effect_t *def = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+		gs_eparam_t *image = gs_effect_get_param_by_name(def, "image");
+		gs_enable_framebuffer_srgb(linear);
+		if (linear)
+			gs_effect_set_texture_srgb(image, outs[n - 1]);
+		else
+			gs_effect_set_texture(image, outs[n - 1]);
+		while (gs_effect_loop(def, "Draw"))
+			gs_draw_sprite(outs[n - 1], 0, w, h);
+	}
+	gs_enable_framebuffer_srgb(prev_srgb);
 }
 
 static void fx_render(void *data, gs_effect_t *unused)
@@ -806,76 +909,140 @@ static void fx_render(void *data, gs_effect_t *unused)
 		f->since_passes = 0.0f;
 	}
 
-	const struct fx_pack *pack = f->pack;
-	size_t n = pack->pass_count;
-	gs_texture_t *outs[32] = {0};
-	if (n > 32)
-		n = 32;
-
-	const bool prev_srgb = gs_framebuffer_srgb_enabled();
-	gs_enable_framebuffer_srgb(false);
-
 	f->full_tex = src_tex;
 	if (reduced) {
+		const bool prev_srgb = gs_framebuffer_srgb_enabled();
+		gs_enable_framebuffer_srgb(false);
 		src_tex = downscale(f, src_tex, w, h, pw, ph);
-		if (!src_tex) {
-			f->full_tex = NULL;
-			gs_enable_framebuffer_srgb(prev_srgb);
-			pthread_mutex_unlock(&f->lock);
-			obs_source_skip_video_filter(f->context);
-			return;
-		}
+		gs_enable_framebuffer_srgb(prev_srgb);
 	}
-
-	for (size_t i = 0; i < n; i++) {
-		const struct fx_pass *pass = &pack->passes[i];
-		gs_effect_t *e = f->effects[i];
-		bool last = i + 1 == n;
-
-		if (idle && !last)
-			continue;
-
-		if (last && !reduced) {
-			/* el último pase dibuja directo en la salida del filtro */
-			setup_pass(f, i, e, w, h, w, h, src_tex, outs);
-			draw_pass(e, pass->technique, w, h);
-			break;
-		}
-
-		/* reducido: el último pase va a out_tr a pw x ph y se estira abajo */
-		float scale = last ? 1.0f : pass->scale;
-		uint32_t ow = (uint32_t)fmaxf(1.0f, roundf(pw * scale));
-		uint32_t oh = (uint32_t)fmaxf(1.0f, roundf(ph * scale));
-		if (last && !f->out_tr)
-			f->out_tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
-		gs_texrender_t *tr = last ? f->out_tr : f->pass_tr[i];
-		gs_texrender_reset(tr);
-		gs_blend_state_push();
-		gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
-		if (gs_texrender_begin(tr, ow, oh)) {
-			struct vec4 clear;
-			vec4_zero(&clear);
-			gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
-			gs_ortho(0.0f, (float)ow, 0.0f, (float)oh, -100.0f, 100.0f);
-			setup_pass(f, i, e, ow, oh, pw, ph, src_tex, outs);
-			draw_pass(e, pass->technique, ow, oh);
-			gs_texrender_end(tr);
-			outs[i] = gs_texrender_get_texture(tr);
-			f->drawn[i] = true;
-		}
-		gs_blend_state_pop();
-	}
-
-	if (reduced && n > 0 && outs[n - 1]) {
-		gs_effect_t *def = obs_get_base_effect(OBS_EFFECT_DEFAULT);
-		gs_effect_set_texture(gs_effect_get_param_by_name(def, "image"), outs[n - 1]);
-		while (gs_effect_loop(def, "Draw"))
-			gs_draw_sprite(outs[n - 1], 0, w, h);
-	}
-
+	if (src_tex)
+		run_passes(f, src_tex, w, h, pw, ph, idle);
 	f->full_tex = NULL;
-	gs_enable_framebuffer_srgb(prev_srgb);
 	pthread_mutex_unlock(&f->lock);
+	if (!src_tex)
+		obs_source_skip_video_filter(f->context);
+}
+
+/* ------------------------------------------------------------------------ */
+/* transición                                                               */
+
+/* mientras corre, OBS llama aquí con las dos escenas ya dibujadas; puede faltar una (mostrar u ocultar una fuente) */
+static void draw_transition(void *data, gs_texture_t *a, gs_texture_t *b, float t, uint32_t cx, uint32_t cy)
+{
+	struct fx_filter *f = data;
+	const bool prev_linear = gs_set_linear_srgb(false);
+
+	pthread_mutex_lock(&f->lock);
+	empty_trash(f);
+	if (f->compile_dirty)
+		compile_pack(f);
+	const bool ready = f->pack && f->compiled_ok && f->values;
+	if (ready) {
+		if (!f->blank) {
+			const uint8_t zero[4] = {0};
+			const uint8_t *data_ptr = zero;
+			f->blank = gs_texture_create(1, 1, GS_RGBA, 1, &data_ptr, 0);
+		}
+		if (f->restart) {
+			f->restart = false;
+			f->elapsed = 0.0f;
+			f->since_render = 0.0f;
+			for (size_t i = 0; i < f->runtime_passes; i++)
+				f->drawn[i] = f->prev_ok[i] = false;
+		}
+		f->scene[0] = a;
+		f->scene[1] = b;
+		f->progress = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+		f->holds_textures = f->holds_passes = true;
+		f->since_passes = 0.0f;
+		prepare_param_textures(f, f->context);
+		advance_history(f);
+		run_passes(f, NULL, cx, cy, cx, cy, false);
+		f->scene[0] = f->scene[1] = NULL;
+	}
+	pthread_mutex_unlock(&f->lock);
+
+	/* sin pack que dibujar, un corte a la mitad */
+	gs_texture_t *plain = t < 0.5f ? a : b;
+	if (!ready && plain) {
+		const bool prev_srgb = gs_framebuffer_srgb_enabled();
+		gs_enable_framebuffer_srgb(true);
+		gs_effect_t *def = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+		gs_effect_set_texture_srgb(gs_effect_get_param_by_name(def, "image"), plain);
+		while (gs_effect_loop(def, "Draw"))
+			gs_draw_sprite(plain, 0, cx, cy);
+		gs_enable_framebuffer_srgb(prev_srgb);
+	}
+	gs_set_linear_srgb(prev_linear);
+}
+
+static void fx_transition_render(void *data, gs_effect_t *unused)
+{
+	UNUSED_PARAMETER(unused);
+	struct fx_filter *f = data;
+	/* quieta, OBS dibuja la escena a través de la transición: como las suyas, en luz lineal */
+	const bool previous = gs_set_linear_srgb(true);
+	obs_transition_video_render2(f->context, draw_transition, NULL);
+	gs_set_linear_srgb(previous);
+}
+
+/* Quieta, el espacio de color es el de la escena: el programa siempre pasa por la transición elegida, y
+ * declarar otro cambiaría la imagen todo el tiempo. Los packs trabajan en SDR, así que corriendo es sRGB. */
+static enum gs_color_space fx_transition_color_space(void *data, size_t count, const enum gs_color_space *preferred)
+{
+	struct fx_filter *f = data;
+	if (obs_transition_is_active(f->context) && obs_transition_get_time(f->context) < 1.0f)
+		return GS_CS_SRGB;
+
+	const enum gs_color_space scene_space = obs_transition_video_get_color_space(f->context);
+	enum gs_color_space space = scene_space;
+	for (size_t i = 0; i < count; i++) {
+		space = preferred[i];
+		if (space == scene_space)
+			break;
+	}
+	return space;
+}
+
+static float mix_a(void *data, float t)
+{
+	UNUSED_PARAMETER(data);
+	return 1.0f - t;
+}
+
+static float mix_b(void *data, float t)
+{
+	UNUSED_PARAMETER(data);
+	return t;
+}
+
+static bool fx_transition_audio(void *data, uint64_t *ts_out, struct obs_source_audio_mix *audio, uint32_t mixers,
+				size_t channels, size_t sample_rate)
+{
+	struct fx_filter *f = data;
+	return obs_transition_audio_render(f->context, ts_out, audio, mixers, channels, sample_rate, mix_a, mix_b);
+}
+
+static void fx_transition_start(void *data)
+{
+	struct fx_filter *f = data;
+	pthread_mutex_lock(&f->lock);
+	f->restart = true;
+	pthread_mutex_unlock(&f->lock);
+}
+
+/* La transición se deja lista en cuanto se carga o cambia: compilar el pack o abrir su imagen en el primer
+ * cuadro trabaría justo el cambio de escena. Requiere contexto de gráficos y lock. */
+static void warm_up(struct fx_filter *f)
+{
+	empty_trash(f);
+	if (f->compile_dirty)
+		compile_pack(f);
+	for (size_t i = 0; f->pack && f->values && i < f->pack->param_count; i++)
+		if (f->pack->params[i].type == FX_IMAGE)
+			load_image_param(f->pack, &f->values[i]);
+	f->images_dirty = false;
 }
 
 static void fx_tick(void *data, float seconds)
@@ -890,16 +1057,20 @@ static void fx_tick(void *data, float seconds)
 	f->since_passes += seconds;
 	const bool unused = (f->holds_textures && f->since_render > RELEASE_AFTER) ||
 			    (f->holds_passes && f->since_passes > RELEASE_AFTER);
+	const bool cold = f->kind == FX_KIND_TRANSITION && (f->compile_dirty || f->images_dirty);
 	for (size_t i = 0; f->pack && f->values && i < f->pack->param_count; i++)
 		if (f->pack->params[i].type == FX_SWITCH && f->values[i].since < SWITCH_SETTLED)
 			f->values[i].since += seconds;
 	pthread_mutex_unlock(&f->lock);
 
-	if (unused) {
+	if (unused || cold) {
 		/* en este orden, como fx_render: primero gráficos y después el lock */
 		obs_enter_graphics();
 		pthread_mutex_lock(&f->lock);
-		release_unused(f);
+		if (unused)
+			release_unused(f);
+		if (cold)
+			warm_up(f);
 		pthread_mutex_unlock(&f->lock);
 		obs_leave_graphics();
 	}
@@ -1099,10 +1270,10 @@ static bool on_pack_modified(obs_properties_t *props, obs_property_t *p, obs_dat
 	return true;
 }
 
-static void fill_pack_list(obs_property_t *list)
+static void fill_pack_list(obs_property_t *list, enum fx_pack_kind kind)
 {
 	obs_property_list_clear(list);
-	fx_registry_enum(add_pack_item, list);
+	fx_registry_enum(kind, add_pack_item, list);
 }
 
 static bool on_reload(obs_properties_t *props, obs_property_t *property, void *data)
@@ -1112,7 +1283,7 @@ static bool on_reload(obs_properties_t *props, obs_property_t *property, void *d
 	if (!f)
 		return false;
 	fx_registry_rescan();
-	fill_pack_list(obs_properties_get(props, S_PACK));
+	fill_pack_list(obs_properties_get(props, S_PACK), f->kind);
 
 	obs_data_t *settings = obs_source_get_settings(f->context);
 	pthread_mutex_lock(&f->lock);
@@ -1178,25 +1349,28 @@ static bool on_apply_preset(obs_properties_t *props, obs_property_t *property, v
 	return preset != NULL;
 }
 
-static obs_properties_t *fx_properties(void *data)
+/* f puede ser NULL: OBS también pide las propiedades sin una fuente creada */
+static obs_properties_t *make_properties(struct fx_filter *f, enum fx_pack_kind kind)
 {
-	struct fx_filter *f = data;
 	obs_properties_t *props = obs_properties_create();
 	obs_properties_set_param(props, f, NULL);
 
 	obs_property_t *list =
 		obs_properties_add_list(props, S_PACK, T("Pack"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-	fill_pack_list(list);
+	fill_pack_list(list, kind);
 	obs_property_set_modified_callback(list, on_pack_modified);
 
-	obs_property_t *res = obs_properties_add_list(props, S_MAX_RES, T("MaxResolution"), OBS_COMBO_TYPE_LIST,
-						      OBS_COMBO_FORMAT_INT);
-	obs_property_list_add_int(res, T("MaxResolution.Original"), 0);
-	obs_property_list_add_int(res, "2160p", 2160);
-	obs_property_list_add_int(res, "1440p", 1440);
-	obs_property_list_add_int(res, "1080p", 1080);
-	obs_property_list_add_int(res, "720p", 720);
-	obs_property_set_long_description(res, T("MaxResolution.Description"));
+	/* una transición no se reduce: al empezar y al terminar se notaría el salto de definición */
+	if (kind == FX_KIND_FILTER) {
+		obs_property_t *res = obs_properties_add_list(props, S_MAX_RES, T("MaxResolution"), OBS_COMBO_TYPE_LIST,
+							      OBS_COMBO_FORMAT_INT);
+		obs_property_list_add_int(res, T("MaxResolution.Original"), 0);
+		obs_property_list_add_int(res, "2160p", 2160);
+		obs_property_list_add_int(res, "1440p", 1440);
+		obs_property_list_add_int(res, "1080p", 1080);
+		obs_property_list_add_int(res, "720p", 720);
+		obs_property_set_long_description(res, T("MaxResolution.Description"));
+	}
 
 	if (f)
 		obs_properties_add_button2(props, "reload", T("ReloadPacks"), on_reload, f);
@@ -1214,6 +1388,16 @@ static obs_properties_t *fx_properties(void *data)
 	return props;
 }
 
+static obs_properties_t *fx_filter_properties(void *data)
+{
+	return make_properties(data, FX_KIND_FILTER);
+}
+
+static obs_properties_t *fx_transition_properties(void *data)
+{
+	return make_properties(data, FX_KIND_TRANSITION);
+}
+
 /* ------------------------------------------------------------------------ */
 /* ciclo de vida                                                            */
 
@@ -1223,12 +1407,12 @@ static const char *fx_get_name(void *unused)
 	return T("SchnuskyFX");
 }
 
-static void fx_defaults(obs_data_t *settings)
+static void set_defaults(obs_data_t *settings, const char *pack_id)
 {
-	obs_data_set_default_string(settings, S_PACK, DEFAULT_PACK);
+	obs_data_set_default_string(settings, S_PACK, pack_id);
 	obs_data_set_default_string(settings, S_PRESET, "");
 	obs_data_set_default_int(settings, S_MAX_RES, 0);
-	char *dir = fx_registry_dir_for(DEFAULT_PACK);
+	char *dir = fx_registry_dir_for(pack_id);
 	if (dir) {
 		struct fx_pack *pack = fx_pack_load(dir, NULL);
 		fx_pack_set_defaults(pack, settings);
@@ -1237,15 +1421,36 @@ static void fx_defaults(obs_data_t *settings)
 	bfree(dir);
 }
 
-static void *fx_create(obs_data_t *settings, obs_source_t *source)
+static void fx_filter_defaults(obs_data_t *settings)
+{
+	set_defaults(settings, DEFAULT_PACK);
+}
+
+static void fx_transition_defaults(obs_data_t *settings)
+{
+	set_defaults(settings, DEFAULT_TRANSITION);
+}
+
+static void *create(obs_data_t *settings, obs_source_t *source, enum fx_pack_kind kind)
 {
 	struct fx_filter *f = bzalloc(sizeof(*f));
 	f->context = source;
+	f->kind = kind;
 	f->hotkey = OBS_INVALID_HOTKEY_ID;
 	pthread_mutex_init(&f->lock, NULL);
 	pthread_mutex_init(&f->hotkey_lock, NULL);
 	fx_update(f, settings);
 	return f;
+}
+
+static void *fx_filter_create(obs_data_t *settings, obs_source_t *source)
+{
+	return create(settings, source, FX_KIND_FILTER);
+}
+
+static void *fx_transition_create(obs_data_t *settings, obs_source_t *source)
+{
+	return create(settings, source, FX_KIND_TRANSITION);
 }
 
 static void fx_destroy(void *data)
@@ -1258,6 +1463,7 @@ static void fx_destroy(void *data)
 	free_runtime(f);
 	gs_texrender_destroy(f->src_tr);
 	gs_texrender_destroy(f->out_tr);
+	gs_texture_destroy(f->blank);
 	for (size_t k = 0; k < 8; k++)
 		gs_texrender_destroy(f->down_tr[k]);
 	if (f->pack)
@@ -1279,13 +1485,29 @@ struct obs_source_info schnusky_fx_filter = {
 	.type = OBS_SOURCE_TYPE_FILTER,
 	.output_flags = OBS_SOURCE_VIDEO,
 	.get_name = fx_get_name,
-	.create = fx_create,
+	.create = fx_filter_create,
 	.destroy = fx_destroy,
 	.update = fx_update,
-	.get_defaults = fx_defaults,
-	.get_properties = fx_properties,
+	.get_defaults = fx_filter_defaults,
+	.get_properties = fx_filter_properties,
 	.video_render = fx_render,
 	.video_tick = fx_tick,
 	.filter_add = fx_filter_add,
 	.filter_remove = fx_filter_remove,
+};
+
+struct obs_source_info schnusky_fx_transition = {
+	.id = "schnusky_fx_transition",
+	.type = OBS_SOURCE_TYPE_TRANSITION,
+	.get_name = fx_get_name,
+	.create = fx_transition_create,
+	.destroy = fx_destroy,
+	.update = fx_update,
+	.get_defaults = fx_transition_defaults,
+	.get_properties = fx_transition_properties,
+	.video_render = fx_transition_render,
+	.video_get_color_space = fx_transition_color_space,
+	.audio_render = fx_transition_audio,
+	.video_tick = fx_tick,
+	.transition_start = fx_transition_start,
 };

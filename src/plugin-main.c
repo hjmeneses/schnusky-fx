@@ -12,6 +12,7 @@ OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")
 
 extern struct obs_source_info schnusky_fx_filter;
+extern struct obs_source_info schnusky_fx_transition;
 
 MODULE_EXPORT const char *obs_module_name(void)
 {
@@ -44,6 +45,7 @@ bool obs_module_load(void)
 	bfree(user);
 
 	obs_register_source(&schnusky_fx_filter);
+	obs_register_source(&schnusky_fx_transition);
 	obs_log(LOG_INFO, "v%s cargado, %zu pack(s)", PLUGIN_VERSION, fx_registry_count());
 	return true;
 }

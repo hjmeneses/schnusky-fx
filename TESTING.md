@@ -38,6 +38,7 @@ Sin prueba en ejecución: solo compila en el CI. Revisar a mano en una Mac cuand
 ### Lo propio de este plugin
 **Prueba de humo:**
 - filtro `schnusky_fx_filter`
+- transición `schnusky_fx_transition`
 
 **Shaders revisados:** `data/packs/crt-tube/afterglow.effect`, `data/packs/crt-tube/beam.effect`, `data/packs/crt-tube/glow.effect`, `data/packs/crt-tube/signal.effect`, `data/packs/crt-tube/tube.effect`, `data/packs/film-halation/composite.effect`, `data/packs/film-halation/extract.effect`, `data/packs/film-halation/glow.effect`, `data/packs/optical-bokeh/bokeh.effect`, `data/packs/optical-bokeh/composite.effect`, `data/packs/optical-bokeh/denoise.effect`, `data/packs/optical-bokeh/downsample.effect`, `data/packs/optical-bokeh/prefilter.effect`
 
@@ -81,6 +82,7 @@ No runtime test: it only builds in CI. Check by hand on a Mac when UI or graphic
 ### Specific to this plugin
 **Smoke test:**
 - filter `schnusky_fx_filter`
+- transition `schnusky_fx_transition`
 
 **Shaders checked:** `data/packs/crt-tube/afterglow.effect`, `data/packs/crt-tube/beam.effect`, `data/packs/crt-tube/glow.effect`, `data/packs/crt-tube/signal.effect`, `data/packs/crt-tube/tube.effect`, `data/packs/film-halation/composite.effect`, `data/packs/film-halation/extract.effect`, `data/packs/film-halation/glow.effect`, `data/packs/optical-bokeh/bokeh.effect`, `data/packs/optical-bokeh/composite.effect`, `data/packs/optical-bokeh/denoise.effect`, `data/packs/optical-bokeh/downsample.effect`, `data/packs/optical-bokeh/prefilter.effect`
 

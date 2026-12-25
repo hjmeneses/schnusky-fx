@@ -24,7 +24,8 @@ static int lint(const char *dir)
 		return 1;
 	}
 
-	printf("✓ %s — %s %s (%s)\n", pack->id, pack->name, pack->version, pack->author);
+	printf("✓ %s — %s %s (%s)%s\n", pack->id, pack->name, pack->version, pack->author,
+	       pack->kind == FX_KIND_TRANSITION ? ", transición" : "");
 	printf("  %zu parámetros, %zu pases, %zu presets\n", pack->param_count, pack->pass_count, pack->preset_count);
 	for (size_t i = 0; i < pack->param_count; i++) {
 		const struct fx_param *p = &pack->params[i];

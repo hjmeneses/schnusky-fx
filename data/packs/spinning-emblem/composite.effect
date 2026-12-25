@@ -1,0 +1,305 @@
+// Emblema giratorio — la silueta (murciélago, estrella o imagen), su halo y la mezcla final.
+//   Mask   cobertura de la silueta, a 1/8 de resolución
+//   BlurH, BlurV   la suavizan: es el halo
+//   Draw   último tramo del desenfoque circular de la escena + halo + silueta
+uniform texture2d image;
+uniform texture2d halo;
+uniform texture2d emblem_image;
+uniform float emblem_image_valid;
+uniform float2 emblem_image_size;
+
+uniform float2 uv_size;
+uniform float transition_time;
+uniform float spin_turns;
+uniform float blur_deg;
+uniform float zoom_part;
+
+uniform int shape;
+uniform float4 emblem_color;
+uniform float emblem_size;
+uniform float peak_size;
+uniform float points;
+uniform float star_depth;
+uniform float4 halo_color;
+uniform float halo_strength;
+uniform float halo_size;
+
+uniform float4x4 ViewProj;
+
+#define COPIES 8
+#define SHAPE_BAT 0
+#define SHAPE_STAR 1
+#define SHAPE_IMAGE 2
+#define SHAPE_NONE 3
+
+sampler_state clamp_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+sampler_state mirror_sampler {
+	Filter   = Linear;
+	AddressU = Mirror;
+	AddressV = Mirror;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float seg(float p, float a, float b)
+{
+	return saturate((p - a) / (b - a));
+}
+
+float ease(float t)
+{
+	return t * t * (3.0 - 2.0 * t);
+}
+
+float2 rot(float2 p, float a)
+{
+	float c = cos(a);
+	float s = sin(a);
+	return float2(c * p.x + s * p.y, -s * p.x + c * p.y);
+}
+
+// ---- giro: igual que en spin.effect ----
+
+float blur_angle()
+{
+	float z = zoom_part * 0.01;
+	float u = seg(transition_time, z, 1.0 - z);
+	return radians(blur_deg) * 4.0 * u * (1.0 - u) * sign(spin_turns);
+}
+
+float overscan(float aspect, float blur)
+{
+	float a = abs(blur) * 0.5 / float(COPIES) * (1.0 + 1.0 / float(COPIES));
+	return cos(a) + max(aspect, 1.0 / aspect) * sin(a);
+}
+
+float3 linear_to_srgb(float3 c)
+{
+	c = saturate(c);
+	float3 lo = c * 12.92;
+	float3 hi = 1.055 * pow(c, float3(0.4166667, 0.4166667, 0.4166667)) - 0.055;
+	return lerp(hi, lo, step(c, float3(0.0031308, 0.0031308, 0.0031308)));
+}
+
+// ---- silueta ----
+
+// Alto de la silueta en alturas de pantalla: crece hasta la mitad de la transición y regresa
+float emblem_height()
+{
+	return lerp(emblem_size, peak_size, sin(3.14159265 * transition_time)) * 0.01;
+}
+
+float emblem_show()
+{
+	return ease(seg(transition_time, 0.0, 0.05)) * (1.0 - ease(seg(transition_time, 0.95, 1.0)));
+}
+
+// Estrella de n puntas y radio 1 (SDF de Inigo Quilez). m va de 2 (muy puntiaguda) a n (polígono)
+float star_sd(float2 p, float n, float m)
+{
+	float an = 3.14159265 / n;
+	float en = 3.14159265 / m;
+	float2 acs = float2(cos(an), sin(an));
+	float2 ecs = float2(cos(en), sin(en));
+	float w = 2.0 * an;
+	float bn = atan2(p.x, p.y);
+	bn = bn - w * floor(bn / w) - an;
+	p = length(p) * float2(cos(bn), abs(sin(bn)));
+	p -= acs;
+	p += ecs * clamp(-dot(p, ecs), 0.0, acs.y / ecs.y);
+	return length(p) * sign(p.x);
+}
+
+// Murciélago genérico: mide 1 de alto (y de -0.5 a 0.5) y unos 2.4 de ancho. < 0 = dentro
+float bat_sd(float2 p)
+{
+	float ax = abs(p.x);
+	float y = p.y;
+
+	// Alas: el borde de arriba sube hacia la punta; el de abajo lleva tres festones que se achican
+	float t = saturate((ax - 0.08) / 1.12);
+	float top = 0.10 + 0.36 * t + 0.08 * sin(3.14159265 * t);
+	float s = frac(t * 3.0);
+	float bottom = lerp(-0.30, 0.46, t) + 0.36 * sqrt(saturate(s * (1.0 - s))) * (1.0 - t);
+	float wing = max(max(y - top, bottom - y), ax - 1.20);
+
+	// Cuerpo (elipse), cabeza y orejas
+	float2 br = float2(0.12, 0.34);
+	float2 bp = p - float2(0.0, -0.04);
+	float k0 = length(bp / br);
+	float k1 = length(bp / (br * br));
+	float body = k0 * (k0 - 1.0) / max(k1, 0.0001);
+	float head = length(p - float2(0.0, 0.22)) - 0.11;
+	float ear = max((y - (0.45 - 3.6 * abs(ax - 0.07))) * 0.27, 0.20 - y);
+
+	return min(min(wing, body), min(head, ear));
+}
+
+// La imagen, con el alfa ya multiplicado. Promedia 4 x 4 puntos por pixel: casi siempre sale achicada
+float4 emblem_picture(float2 q, float px)
+{
+	float2 size = float2(emblem_image_size.x / max(emblem_image_size.y, 1.0), 1.0);
+	float2 edge = size * 0.5 + px;
+	if (abs(q.x) > edge.x || abs(q.y) > edge.y)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+	for (int j = 0; j < 4; j++) {
+		for (int i = 0; i < 4; i++) {
+			float2 p = q + (float2(float(i), float(j)) - 1.5) * 0.25 * px;
+			float2 uv = float2(p.x, -p.y) / size + 0.5;
+			float2 inside = step(float2(0.0, 0.0), uv) * step(uv, float2(1.0, 1.0));
+			sum += emblem_image.SampleLevel(clamp_sampler, uv, 0.0) * inside.x * inside.y;
+		}
+	}
+	return sum / 16.0;
+}
+
+// q: posición en alturas de la silueta, con y hacia arriba. px: lo que mide un pixel ahí.
+// Regresa el color con el alfa ya multiplicado
+float4 emblem_at(float2 q, float px)
+{
+	if (shape == SHAPE_NONE)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	if (shape == SHAPE_IMAGE && emblem_image_valid > 0.5)
+		return emblem_picture(q, px);
+	float d;
+	if (shape == SHAPE_STAR) {
+		float n = floor(points + 0.5);
+		d = star_sd(q * 2.0, n, lerp(2.0, n, star_depth)) * 0.5;
+	} else {
+		d = bat_sd(q);
+	}
+	return float4(emblem_color.rgb, 1.0) * (1.0 - smoothstep(-0.75 * px, 0.75 * px, d));
+}
+
+float2 emblem_pos(float2 uv, float height)
+{
+	return (uv - 0.5) * float2(uv_size.x / uv_size.y, -1.0) / height;
+}
+
+float4 PSMask(VertData v_in) : TARGET
+{
+	float height = emblem_height();
+	if (halo_strength <= 0.0 || height <= 0.0)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	float a = emblem_at(emblem_pos(v_in.uv, height), 1.0 / (uv_size.y * height)).a;
+	return float4(a, a, a, a);
+}
+
+// Gaussiana de 33 lecturas; axis es un paso en uv por altura de pantalla
+float4 halo_blur(float2 uv, float2 axis)
+{
+	float reach = halo_size * 0.01 * emblem_height() * 2.5;
+	float sum = 0.0;
+	float total = 0.0;
+	for (int i = -16; i <= 16; i++) {
+		float x = float(i) / 16.0;
+		float w = exp(-3.125 * x * x);
+		sum += image.SampleLevel(clamp_sampler, uv + axis * x * reach, 0.0).r * w;
+		total += w;
+	}
+	float a = sum / total;
+	return float4(a, a, a, a);
+}
+
+float4 PSBlurH(VertData v_in) : TARGET
+{
+	if (halo_strength <= 0.0)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	return halo_blur(v_in.uv, float2(uv_size.y / uv_size.x, 0.0));
+}
+
+float4 PSBlurV(VertData v_in) : TARGET
+{
+	if (halo_strength <= 0.0)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	return halo_blur(v_in.uv, float2(0.0, 1.0));
+}
+
+float4 PSDraw(VertData v_in) : TARGET
+{
+	float aspect = uv_size.x / uv_size.y;
+	float2 size = float2(aspect, 1.0);
+	float blur = blur_angle();
+
+	float4 scene;
+	if (blur == 0.0) {
+		scene = image.SampleLevel(mirror_sampler, v_in.uv, 0.0);
+	} else {
+		float2 c = (v_in.uv - 0.5) * size;
+		float2 fit = size * overscan(aspect, blur);
+		scene = float4(0.0, 0.0, 0.0, 0.0);
+		for (int i = 0; i < COPIES; i++) {
+			float o = ((float(i) + 0.5) / float(COPIES) - 0.5) * blur / float(COPIES * COPIES);
+			scene += image.SampleLevel(mirror_sampler, rot(c, -o) / fit + 0.5, 0.0);
+		}
+		scene /= float(COPIES);
+	}
+	float4 col = float4(linear_to_srgb(scene.rgb / max(scene.a, 0.0001)) * scene.a, scene.a);
+
+	float show = emblem_show() * emblem_color.a;
+	float height = emblem_height();
+	if (show > 0.0 && height > 0.0 && shape != SHAPE_NONE) {
+		if (halo_strength > 0.0) {
+			// 1.6: junto a la orilla la gaussiana ya bajó a la mitad
+			float h = saturate(halo.SampleLevel(clamp_sampler, v_in.uv, 0.0).r * 1.6) * halo_strength *
+				  halo_color.a * show;
+			col = col * (1.0 - h) + float4(halo_color.rgb, 1.0) * h;
+		}
+		float4 e = emblem_at(emblem_pos(v_in.uv, height), 1.0 / (uv_size.y * height)) * show;
+		col = col * (1.0 - e.a) + e;
+	}
+	return col;
+}
+
+technique Mask
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSMask(v_in);
+	}
+}
+
+technique BlurH
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBlurH(v_in);
+	}
+}
+
+technique BlurV
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBlurV(v_in);
+	}
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSDraw(v_in);
+	}
+}

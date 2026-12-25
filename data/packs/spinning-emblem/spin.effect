@@ -1,0 +1,159 @@
+// Emblema giratorio — pases 1 y 2: la escena gira, se acerca y se desenfoca en círculo.
+//
+// El desenfoque son 8 x 8 x 8 copias repartidas en tres pases (el tercero está en composite.effect): cada
+// uno promedia 8 giros de lo que dejó el anterior, primero los más separados. Equivale a 512 muestras con
+// 24 lecturas. Se promedia en luz lineal, como una cámara: las luces dejan estelas brillantes.
+uniform texture2d source_a;
+uniform texture2d source_b;
+uniform texture2d image;
+
+uniform float2 uv_size;
+uniform float transition_time;
+uniform float spin_turns;
+uniform float blur_deg;
+uniform float zoom_part;
+
+uniform float4x4 ViewProj;
+
+#define COPIES 8
+
+// en espejo: si algún borde se asomara, se ve imagen y no negro
+sampler_state mirror_sampler {
+	Filter   = Linear;
+	AddressU = Mirror;
+	AddressV = Mirror;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float seg(float p, float a, float b)
+{
+	return saturate((p - a) / (b - a));
+}
+
+float ease(float t)
+{
+	return t * t * (3.0 - 2.0 * t);
+}
+
+float2 rot(float2 p, float a)
+{
+	float c = cos(a);
+	float s = sin(a);
+	return float2(c * p.x + s * p.y, -s * p.x + c * p.y);
+}
+
+// Tramo del tiempo en que gira, de 0 a 1
+float spin_phase()
+{
+	float z = zoom_part * 0.01;
+	return seg(transition_time, z, 1.0 - z);
+}
+
+// Ángulo que recorre cada punto mientras "el obturador está abierto": sigue a la velocidad del giro
+float blur_angle()
+{
+	float u = spin_phase();
+	return radians(blur_deg) * 4.0 * u * (1.0 - u) * sign(spin_turns);
+}
+
+// Los pases 2 y 3 giran un poco lo ya dibujado y leerían fuera de la pantalla: estos pases abarcan de más
+float overscan(float aspect, float blur)
+{
+	float a = abs(blur) * 0.5 / float(COPIES) * (1.0 + 1.0 / float(COPIES));
+	return cos(a) + max(aspect, 1.0 / aspect) * sin(a);
+}
+
+float3 srgb_to_linear(float3 c)
+{
+	c = max(c, float3(0.0, 0.0, 0.0));
+	float3 lo = c / 12.92;
+	float3 hi = pow((c + 0.055) / 1.055, float3(2.4, 2.4, 2.4));
+	return lerp(hi, lo, step(c, float3(0.04045, 0.04045, 0.04045)));
+}
+
+// las escenas llegan en sRGB y con el alfa ya multiplicado
+float4 to_linear(float4 c)
+{
+	return float4(srgb_to_linear(c.rgb / max(c.a, 0.0001)) * c.a, c.a);
+}
+
+float4 PSScene(VertData v_in) : TARGET
+{
+	float aspect = uv_size.x / uv_size.y;
+	float2 size = float2(aspect, 1.0);
+	float blur = blur_angle();
+	float2 c = (v_in.uv - 0.5) * size * overscan(aspect, blur);
+
+	// Acercamiento: la altura de la escena llega a la diagonal de la pantalla y la cubre en cualquier ángulo
+	float z = zoom_part * 0.01;
+	float full = length(size) * 1.01;
+	float zoom = 1.0 + (full - 1.0) * ease(seg(transition_time, 0.0, z)) *
+			     (1.0 - ease(seg(transition_time, 1.0 - z, 1.0)));
+
+	// En el giro más rápido cambia de una escena a la otra
+	float angle = spin_turns * 6.2831853 * ease(spin_phase());
+	float swap = ease(seg(transition_time, 0.47, 0.53));
+
+	float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+	float n = 0.0;
+	for (int i = 0; i < COPIES; i++) {
+		if (i > 0 && blur == 0.0)
+			break;
+		float o = blur == 0.0 ? 0.0 : ((float(i) + 0.5) / float(COPIES) - 0.5) * blur;
+		float2 uv = rot(c, angle - o) / (zoom * size) + 0.5;
+		if (swap < 1.0)
+			sum += to_linear(source_a.SampleLevel(mirror_sampler, uv, 0.0)) * (1.0 - swap);
+		if (swap > 0.0)
+			sum += to_linear(source_b.SampleLevel(mirror_sampler, uv, 0.0)) * swap;
+		n += 1.0;
+	}
+	return sum / n;
+}
+
+float4 PSBlur(VertData v_in) : TARGET
+{
+	float blur = blur_angle();
+	float2 size = float2(uv_size.x / uv_size.y, 1.0);
+	float2 c = (v_in.uv - 0.5) * size;
+	float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+	if (blur == 0.0) {
+		sum = image.SampleLevel(mirror_sampler, v_in.uv, 0.0);
+	} else {
+		for (int i = 0; i < COPIES; i++) {
+			float o = ((float(i) + 0.5) / float(COPIES) - 0.5) * blur / float(COPIES);
+			sum += image.SampleLevel(mirror_sampler, rot(c, -o) / size + 0.5, 0.0);
+		}
+		sum /= float(COPIES);
+	}
+	return sum;
+}
+
+technique Scene
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSScene(v_in);
+	}
+}
+
+technique Blur
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBlur(v_in);
+	}
+}

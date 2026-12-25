@@ -6,12 +6,13 @@
 
 Plugin nativo para OBS Studio que ejecuta efectos multipase empaquetados como *packs*. Un pack es una carpeta con un `pack.json` y sus `.effect`; el plugin genera la interfaz, encadena los pases y **recarga en caliente** al guardar cambios. Agregar un efecto nuevo no requiere recompilar.
 
-Incluye cinco packs:
+Incluye seis packs, cinco para filtros y uno para transiciones de escena:
 
 - **Schnusky Optical Bokeh**: simulador de lente con diafragma de N hojas, curvatura, swirl tipo Petzval, cat's eye, anamórfico, espejo catadióptrico, aberración esférica, anillos de cebolla, aberración cromática y aperturas PNG. Trae 8 presets.
 - **Tele de tubo**: cinescopio con rejilla de apertura, pantalla cilíndrica, hilos tensores y líneas que engordan con el brillo. Trae 7 presets: tres Trinitron, monitor de estudio, tele de los 60 y fósforo verde o ámbar. Se enciende y se apaga con un atajo.
 - **Lluvia digital**: columnas de caracteres que caen, con los estilos de las películas (1999 y 2003) o uno libre. También puede revelar la imagen y, con un mapa de profundidad, pasar por detrás de lo que está delante. Trae 6 presets.
 - **Títulos voladores**: tu texto llega desde el espacio y se va dejando una estela de luz hacia la cámara, como en los créditos de las películas de superhéroes de los 70. Hace créditos iniciales, finales y escudos de colores, y se dispara con un atajo. Trae 6 presets.
+- **Emblema giratorio** (transición): la escena gira cada vez más rápido, cambia a la nueva en pleno giro y frena, mientras una silueta se acerca a la cámara, como en las series de superhéroes de los 60. La silueta es un murciélago, una estrella o tu PNG. Trae 4 presets.
 - **Halación de película**: pack de ejemplo corto, para usarlo como plantilla.
 
 <img src="docs/obs-capture.png" alt="Captura de OBS: a la izquierda, puntos de luz convertidos en discos de bokeh de 9 hojas; a la derecha, halación roja alrededor de las luces y del texto" width="900">
@@ -38,7 +39,10 @@ Descarga el paquete de tu sistema desde **Actions** (artefactos de cada build) o
 
 En Windows, `C:\ProgramData\obs-studio\plugins` normalmente no requiere permisos de administrador.
 
-Después, en OBS: **Filtros → + → Schnusky FX** en cualquier fuente.
+Después, en OBS:
+
+- **Efectos:** **Filtros → + → Schnusky FX** en cualquier fuente.
+- **Transiciones:** **Transiciones de escena → + → Schnusky FX**, y la duración que quieras. También sirve para mostrar u ocultar una fuente (clic derecho en ella → *Transición al mostrar*).
 
 ### Packs del usuario
 
@@ -132,6 +136,8 @@ mi-efecto/
 }
 ```
 
+**Tipo de pack:** `"type"` es `"filter"` (el default) o `"transition"`. Cada uno aparece solo en su lista: los filtros en *Filtros* y las transiciones en *Transiciones de escena*. Los de transición se explican [más abajo](#packs-de-transición).
+
 **Tipos de parámetro** (el `id` es el nombre del `uniform` en el `.effect`):
 
 | type | UI en OBS | uniform |
@@ -168,9 +174,35 @@ El motor llena estos uniforms si el `.effect` los declara:
 | `source_size` | tamaño de la fuente original |
 | `elapsed_time` | segundos desde que se creó el filtro |
 | `frame_time` | segundos desde el cuadro anterior |
+| `transition_time` | en una transición, el avance de 0 a 1 |
 | `<switch>_time`, `<switch>_before` | segundos desde que cambió el interruptor, y los que duró el estado anterior |
 | `<tex>_texel`, `<tex>_size` | para cada textura enlazada (entradas y parámetros `source`/`image`) |
 | `<tex>_valid` | `1.0` si la textura opcional existe y `0.0` si no |
+
+### Packs de transición
+
+Con `"type": "transition"`, los pases leen `"source_a"` (la escena que se va) y `"source_b"` (la que llega) en lugar de `"source"`. Si el primer pase no declara `inputs`, recibe las dos con esos mismos nombres. Este pack completo funde una escena con otra:
+
+```jsonc
+// pack.json
+{ "id": "mi-fundido", "type": "transition", "name": "Mi fundido",
+  "passes": [ { "effect": "fundido.effect" } ] }
+```
+
+```hlsl
+// en fundido.effect
+uniform texture2d source_a;
+uniform texture2d source_b;
+uniform float transition_time;
+// …
+return lerp(source_a.Sample(s, uv), source_b.Sample(s, uv), transition_time);
+```
+
+- En `transition_time` 0 dibuja exactamente la escena A y en 1 la B, o se notará un salto al empezar y al terminar.
+- `elapsed_time` empieza en 0 con cada transición, y `"prev:<output>"` no conserva nada de la anterior.
+- Al mostrar u ocultar una fuente falta una de las dos escenas: se lee transparente y su `<tex>_valid` vale 0. El alfa llega ya multiplicado (*premultiplied*).
+- No hay parámetros `switch`, porque OBS ya le da su atajo a cada transición, ni resolución de proceso; para aligerar, usa `scale` en los pases intermedios.
+- El pack se compila al cargarse, así que el primer cambio de escena no se traba. El audio se funde de una escena a la otra.
 
 ### Recarga en caliente
 
@@ -227,6 +259,19 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 - **Escudo:** cada forma de color se extruye por separado y conserva su color. *Se ve a través de la estela* ajusta cuánto se distingue el dibujo.
 - **Costo:** por cuadro a 1080p en una GTX 1650 Ti, unos 2.2 ms en la pausa de lectura, 2.6 ms con la estela y hasta 3.5 ms cuando llena la pantalla.
 
+## Notas de Emblema giratorio
+
+![Seis momentos: el murciélago sobre un atardecer, dos cuadros del giro, la escena nueva de una ciudad de noche, un escudo hexagonal y una estrella dorada](docs/spinning-emblem.jpg)
+
+*La transición con el murciélago en cuatro momentos, con una imagen propia y con la estrella, dibujada con el plugin fuera de OBS.*
+
+- **Duración:** prueba con 1500 ms. OBS la pide junto a la lista de transiciones.
+- **Silueta:** crece hasta la mitad de la transición y vuelve a su tamaño, sin girar. Con *Imagen* usa tu PNG con transparencia y sus colores; *Ninguna* deja solo el giro.
+- **Halo:** separa la silueta de una escena oscura. Con un color negro es una sombra.
+- **Vueltas:** usa números enteros; con otros, la escena nueva termina inclinada y salta.
+- **Desenfoque:** 512 copias por píxel en tres pases encadenados (8 × 8 × 8), sin grano. Se promedia en luz lineal, así que las luces dejan estelas brillantes.
+- **Costo:** por cuadro a 1080p en una GTX 1650 Ti, de 0.5 a 1.8 ms; el máximo es en el instante en que se mezclan las dos escenas. Quieta no cuesta nada y a los 10 segundos suelta su memoria de video.
+
 ## Notas de Optical Bokeh
 
 - Corre a media resolución en seis pases: **prefiltro** (lee la fuente a su tamaño original, reconstruye las altas luces en cada lectura y calcula el CoC), dos **reducciones** (1/4 y 1/8 de resolución), **bokeh** (gather con kernel de diafragma), **limpieza** (promedia el ruido del gather) y **composición** (mezcla según el CoC y regresa a sRGB).
@@ -238,7 +283,7 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 
 ## Limitaciones conocidas
 
-- Se trabaja en SDR/sRGB; todavía no hay manejo específico de HDR.
+- Los packs trabajan en SDR/sRGB. En un lienzo HDR la imagen que reciben se convierte a SDR y pierde sus luces HDR; con una transición, solo mientras corre.
 - La profundidad depende de la máscara o del mapa que le des; el plugin no estima profundidad.
 - Los pases están limitados a 32 por pack.
 
@@ -259,12 +304,13 @@ GPL-2.0-or-later, igual que libobs.
 
 A native OBS Studio plugin that runs multi-pass effects packaged as *packs*. A pack is a folder with a `pack.json` and its `.effect` files; the plugin builds the UI, chains the passes and **hot-reloads** when you save changes. Adding a new effect does not require recompiling.
 
-It ships with five packs:
+It ships with six packs, five for filters and one for scene transitions:
 
 - **Schnusky Optical Bokeh**: a lens simulator with an N-blade aperture, blade curvature, Petzval-style swirl, cat's eye, anamorphic squeeze, catadioptric mirror, spherical aberration, onion rings, chromatic aberration and PNG apertures. It includes 8 presets.
 - **CRT television**: an aperture-grille tube with a cylindrical screen, damper wires and scanlines that widen with brightness. It includes 7 presets: three Trinitrons, a studio monitor, a 60s TV set and green or amber phosphor. It turns on and off with a hotkey.
 - **Digital rain**: falling columns of characters, in the style of the films (1999 and 2003) or a free one. It can also reveal the picture and, with a depth map, pass behind what is in front. It includes 6 presets.
 - **Flying titles**: your text arrives from space and leaves a streak of light toward the camera, as in the credits of 70s superhero films. It does opening credits, closing credits and color emblems, and it can be triggered with a hotkey. It includes 6 presets.
+- **Spinning emblem** (transition): the scene spins faster and faster, switches to the new one mid-spin and slows down while a silhouette comes toward the camera, as in 60s superhero TV. The silhouette is a bat, a star or your PNG. It includes 4 presets.
 - **Film halation**: a short example pack, meant to be used as a template.
 
 <img src="docs/obs-capture.png" alt="OBS capture: on the left, points of light turned into 9-blade bokeh discs; on the right, red halation around the lights and the text" width="900">
@@ -285,7 +331,10 @@ Download the package for your system from **Releases**, or from **Actions** (art
 
 On Windows, `C:\ProgramData\obs-studio\plugins` usually does not need administrator rights.
 
-Then, in OBS: **Filters → + → Schnusky FX** on any source.
+Then, in OBS:
+
+- **Effects:** **Filters → + → Schnusky FX** on any source.
+- **Transitions:** **Scene Transitions → + → Schnusky FX**, with any duration you like. It also works to show or hide a source (right-click it → *Show Transition*).
 
 #### User packs
 
@@ -401,6 +450,33 @@ A `switch` also takes `hotkey` (the hotkey's text) and `settle`: how many second
 - `format`: `rgba16f` (the default, allows values above 1), `rgba32f`, `rgba8` or `r16f`.
 - `technique`: `Draw` by default.
 
+#### Transition packs
+
+A pack is a `"filter"` (the default) or a `"transition"`, set with `"type"`. Each one shows up only in its own list: filters under *Filters*, transitions under *Scene Transitions*.
+
+With `"type": "transition"`, passes read `"source_a"` (the outgoing scene) and `"source_b"` (the incoming one) instead of `"source"`. If the first pass declares no `inputs`, it gets both under those names. This whole pack fades from one scene to the other:
+
+```jsonc
+// pack.json
+{ "id": "my-fade", "type": "transition", "name": "My fade",
+  "passes": [ { "effect": "fade.effect" } ] }
+```
+
+```hlsl
+// in fade.effect
+uniform texture2d source_a;
+uniform texture2d source_b;
+uniform float transition_time;
+// …
+return lerp(source_a.Sample(s, uv), source_b.Sample(s, uv), transition_time);
+```
+
+- At `transition_time` 0 draw exactly scene A and at 1 scene B, or there will be a visible jump at the start and the end.
+- `elapsed_time` starts at 0 with every transition, and `"prev:<output>"` keeps nothing from the previous one.
+- When showing or hiding a source, one of the two scenes is missing: it reads as transparent and its `<tex>_valid` is 0. Alpha comes premultiplied.
+- There are no `switch` parameters, since OBS already gives each transition its hotkey, and no processing resolution; to make it lighter, use `scale` in the intermediate passes.
+- The pack is compiled when it loads, so the first scene change does not stutter. Audio crossfades from one scene to the other.
+
 #### Automatic uniforms
 
 The engine fills these uniforms if the `.effect` declares them:
@@ -411,6 +487,7 @@ The engine fills these uniforms if the `.effect` declares them:
 | `source_size` | size of the original source |
 | `elapsed_time` | seconds since the filter was created |
 | `frame_time` | seconds since the previous frame |
+| `transition_time` | in a transition, the progress from 0 to 1 |
 | `<switch>_time`, `<switch>_before` | seconds since the switch changed, and how long the previous state lasted |
 | `<tex>_texel`, `<tex>_size` | for each bound texture (inputs and `source`/`image` parameters) |
 | `<tex>_valid` | `1.0` if the optional texture exists and `0.0` if not |
@@ -468,6 +545,19 @@ OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work 
 - **Emblem:** each color shape is extruded separately and keeps its color. *Shows through the streak* sets how clearly the drawing is seen.
 - **Cost:** per frame at 1080p on a GTX 1650 Ti, about 2.2 ms in the reading pause, 2.6 ms with the streak and up to 3.5 ms when it fills the screen.
 
+### Spinning emblem notes
+
+<img src="docs/spinning-emblem.jpg" alt="Six moments: the bat over a sunset, two frames of the spin, the new scene of a city at night, a hexagonal badge and a golden star" width="900">
+
+*The transition with the bat at four moments, with a custom image and with the star, rendered with the plugin outside OBS.*
+
+- **Duration:** try 1500 ms. OBS asks for it next to the transition list.
+- **Silhouette:** it grows until the middle of the transition and goes back to its size, without spinning. *Image* uses your PNG with transparency and its colors; *None* leaves only the spin.
+- **Halo:** separates the silhouette from a dark scene. With a black color it becomes a shadow.
+- **Turns:** use whole numbers; with others, the new scene ends tilted and jumps.
+- **Blur:** 512 copies per pixel in three chained passes (8 × 8 × 8), with no grain. It averages in linear light, so lights leave bright streaks.
+- **Cost:** per frame at 1080p on a GTX 1650 Ti, 0.5 to 1.8 ms; the peak is the moment both scenes are blended. Idle it costs nothing, and after 10 seconds it releases its video memory.
+
 ### Optical Bokeh notes
 
 - It runs at half resolution in six passes: **prefilter** (reads the source at its original size, rebuilds highlights on each read and computes the CoC), two **downsamples** (1/4 and 1/8 resolution), **bokeh** (gather with an aperture kernel), **cleanup** (averages the gather noise) and **composite** (blends by CoC and goes back to sRGB).
@@ -479,7 +569,7 @@ OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work 
 
 ### Known limitations
 
-- It works in SDR/sRGB; there is no specific HDR handling yet.
+- Packs work in SDR/sRGB. On an HDR canvas the image they receive is converted to SDR and loses its HDR highlights; with a transition, only while it runs.
 - Depth depends on the mask or map you give it; the plugin does not estimate depth.
 - Passes are limited to 32 per pack.
 

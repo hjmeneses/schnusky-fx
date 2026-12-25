@@ -21,6 +21,15 @@ extern "C" {
 #define FX_SOURCE_FULL_TEXTURE "source_full"
 /* "prev:<output>": lo que ese pase dibujó en el cuadro anterior */
 #define FX_PREV_PREFIX "prev:"
+/* packs de transición: la escena que se va y la que llega */
+#define FX_SOURCE_A_TEXTURE "source_a"
+#define FX_SOURCE_B_TEXTURE "source_b"
+
+/* dónde corre el pack ("type" en el manifiesto) */
+enum fx_pack_kind {
+	FX_KIND_FILTER,
+	FX_KIND_TRANSITION,
+};
 
 enum fx_param_type {
 	FX_FLOAT,
@@ -56,7 +65,7 @@ struct fx_param {
 
 struct fx_input {
 	char *uniform; /* nombre del texture2d en el .effect */
-	char *texture; /* "source", el "output" de un pase anterior o "prev:<output>" */
+	char *texture; /* "source" (o "source_a"/"source_b"), el "output" de un pase anterior o "prev:<output>" */
 };
 
 struct fx_pass {
@@ -76,6 +85,7 @@ struct fx_preset {
 };
 
 struct fx_pack {
+	enum fx_pack_kind kind;
 	char *id, *name, *version, *author, *description, *dir;
 	struct fx_param *params;
 	size_t param_count;
@@ -106,7 +116,7 @@ void fx_registry_init(const char *builtin_dir, const char *user_dir);
 void fx_registry_free(void);
 void fx_registry_rescan(void);
 size_t fx_registry_count(void);
-void fx_registry_enum(fx_registry_cb cb, void *param);
+void fx_registry_enum(enum fx_pack_kind kind, fx_registry_cb cb, void *param);
 char *fx_registry_dir_for(const char *id);
 const char *fx_registry_user_dir(void);
 
