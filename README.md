@@ -42,7 +42,7 @@ En Windows, `C:\ProgramData\obs-studio\plugins` normalmente no requiere permisos
 Después, en OBS:
 
 - **Efectos:** **Filtros → + → Schnusky FX** en cualquier fuente.
-- **Transiciones:** **Transiciones de escena → + → Schnusky FX**, y la duración que quieras. También sirve para mostrar u ocultar una fuente (clic derecho en ella → *Transición al mostrar*).
+- **Transiciones:** **Transiciones de escena → + → Schnusky FX**, y la duración que quieras. También sirve para mostrar u ocultar una fuente (clic derecho en ella → *Transición al mostrar*). La vista previa de sus propiedades corre en bucle, así que ves cada ajuste al moverlo.
 
 ### Packs del usuario
 
@@ -334,7 +334,7 @@ On Windows, `C:\ProgramData\obs-studio\plugins` usually does not need administra
 Then, in OBS:
 
 - **Effects:** **Filters → + → Schnusky FX** on any source.
-- **Transitions:** **Scene Transitions → + → Schnusky FX**, with any duration you like. It also works to show or hide a source (right-click it → *Show Transition*).
+- **Transitions:** **Scene Transitions → + → Schnusky FX**, with any duration you like. It also works to show or hide a source (right-click it → *Show Transition*). The preview in its properties plays in a loop, so you see every setting as you move it.
 
 #### User packs
 

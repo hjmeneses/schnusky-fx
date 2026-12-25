@@ -107,6 +107,12 @@ struct fx_filter {
 	bool restart;      /* empezó otra: sin memoria de la anterior */
 	bool images_dirty; /* imágenes por cargar antes de que haga falta dibujarlas */
 
+	/* la copia que OBS hace para la vista previa de Propiedades (ver preview_tick) */
+	bool preview, preview_button;
+	obs_weak_source_t *preview_scene[2];
+	gs_texrender_t *preview_tr[2];
+	float preview_time, preview_search;
+
 	float elapsed;
 	float check_timer;
 
@@ -977,10 +983,135 @@ static void draw_transition(void *data, gs_texture_t *a, gs_texture_t *b, float 
 	gs_set_linear_srgb(prev_linear);
 }
 
+/* ------------------------------------------------------------------------ */
+/* vista previa en Propiedades
+ *
+ * OBS la hace con una copia privada de la transición, llamada "clone", y dos escenas privadas, "sourceA" y
+ * "sourceB". Solo corre al pulsar su botón, y cada ajuste la regresa a la escena A: no se ve lo que cambia
+ * mientras se mueve un control. Aquí esa copia corre en bucle, A -> B -> A, sin reiniciarse con los ajustes.
+ * Si otra versión de OBS usara otros nombres, la vista previa queda como la de siempre. */
+
+#define PREVIEW_HOLD 0.6f
+#define PREVIEW_RUN 1.5f
+#define PREVIEW_HALF (PREVIEW_HOLD + PREVIEW_RUN)
+
+static bool is_preview_copy(obs_source_t *source)
+{
+	const char *name = obs_source_get_name(source);
+	return name && strcmp(name, "clone") == 0 && obs_obj_is_private(source);
+}
+
+static int preview_scene_index(obs_source_t *source)
+{
+	const char *name = obs_source_get_name(source);
+	if (!name || !obs_obj_is_private(source))
+		return -1;
+	return strcmp(name, "sourceA") == 0 ? 0 : (strcmp(name, "sourceB") == 0 ? 1 : -1);
+}
+
+static bool find_preview_scene(void *param, obs_source_t *source)
+{
+	struct fx_filter *f = param;
+	const int i = preview_scene_index(source);
+	if (i >= 0) { /* la última es la de la ventana más nueva */
+		obs_weak_source_release(f->preview_scene[i]);
+		f->preview_scene[i] = obs_source_get_weak_source(source);
+	}
+	return true;
+}
+
+static bool preview_scene_gone(struct fx_filter *f, int i)
+{
+	return !f->preview_scene[i] || obs_weak_source_expired(f->preview_scene[i]);
+}
+
+/* el botón de OBS está corriendo la transición. Al acabar sigue "activa": nadie procesa el audio de la copia */
+static bool preview_button_running(struct fx_filter *f)
+{
+	return obs_transition_is_active(f->context) && obs_transition_get_time(f->context) < 1.0f;
+}
+
+/* en el tick, fuera del contexto de gráficos: recorre las fuentes de OBS */
+static void preview_tick(struct fx_filter *f, float seconds)
+{
+	f->preview_search -= seconds;
+	if (f->preview_search <= 0.0f && (preview_scene_gone(f, 0) || preview_scene_gone(f, 1))) {
+		f->preview_search = 1.0f;
+		obs_enum_all_sources(find_preview_scene, f);
+	}
+
+	if (preview_button_running(f)) {
+		f->preview_button = true;
+		return;
+	}
+	if (f->preview_button) { /* al acabar, el bucle sigue desde la escena en que quedó */
+		f->preview_button = false;
+		obs_source_t *now = obs_transition_get_active_source(f->context);
+		f->preview_time = now && preview_scene_index(now) == 1 ? PREVIEW_HALF : 0.0f;
+		obs_source_release(now);
+		return;
+	}
+
+	const bool was_holding = fmodf(f->preview_time, PREVIEW_HALF) < PREVIEW_HOLD;
+	f->preview_time = fmodf(f->preview_time + seconds, 2.0f * PREVIEW_HALF);
+	if (was_holding && fmodf(f->preview_time, PREVIEW_HALF) >= PREVIEW_HOLD) {
+		pthread_mutex_lock(&f->lock);
+		f->restart = true;
+		pthread_mutex_unlock(&f->lock);
+	}
+}
+
+static gs_texture_t *render_preview_scene(struct fx_filter *f, int i, uint32_t cx, uint32_t cy)
+{
+	obs_source_t *scene = obs_weak_source_get_source(f->preview_scene[i]);
+	if (!scene)
+		return NULL;
+	if (!f->preview_tr[i])
+		f->preview_tr[i] = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+	gs_texrender_reset(f->preview_tr[i]);
+	const bool ok = gs_texrender_begin(f->preview_tr[i], cx, cy);
+	if (ok) {
+		struct vec4 clear;
+		vec4_zero(&clear);
+		gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
+		gs_ortho(0.0f, (float)cx, 0.0f, (float)cy, -100.0f, 100.0f);
+		obs_source_video_render(scene);
+		gs_texrender_end(f->preview_tr[i]);
+	}
+	obs_source_release(scene);
+	return ok ? gs_texrender_get_texture(f->preview_tr[i]) : NULL;
+}
+
+static bool draw_preview(struct fx_filter *f)
+{
+	if (preview_button_running(f) || preview_scene_gone(f, 0) || preview_scene_gone(f, 1))
+		return false;
+	/* el tamaño, de la escena: con cada ajuste OBS vacía la copia un instante y ahí mide cero */
+	obs_source_t *scene = obs_weak_source_get_source(f->preview_scene[0]);
+	const uint32_t cx = obs_source_get_width(scene), cy = obs_source_get_height(scene);
+	obs_source_release(scene);
+	if (!cx || !cy)
+		return false;
+	gs_texture_t *a = render_preview_scene(f, 0, cx, cy);
+	gs_texture_t *b = render_preview_scene(f, 1, cx, cy);
+	if (!a || !b)
+		return false;
+
+	const bool back = f->preview_time >= PREVIEW_HALF;
+	const float t = (fmodf(f->preview_time, PREVIEW_HALF) - PREVIEW_HOLD) / PREVIEW_RUN;
+	gs_blend_state_push();
+	gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+	draw_transition(f, back ? b : a, back ? a : b, t < 0.0f ? 0.0f : t, cx, cy);
+	gs_blend_state_pop();
+	return true;
+}
+
 static void fx_transition_render(void *data, gs_effect_t *unused)
 {
 	UNUSED_PARAMETER(unused);
 	struct fx_filter *f = data;
+	if (f->preview && draw_preview(f))
+		return;
 	/* quieta, OBS dibuja la escena a través de la transición: como las suyas, en luz lineal */
 	const bool previous = gs_set_linear_srgb(true);
 	obs_transition_video_render2(f->context, draw_transition, NULL);
@@ -1050,6 +1181,8 @@ static void fx_tick(void *data, float seconds)
 	struct fx_filter *f = data;
 	f->elapsed += seconds;
 	f->check_timer += seconds;
+	if (f->preview)
+		preview_tick(f, seconds);
 
 	pthread_mutex_lock(&f->lock);
 	f->tick_id++;
@@ -1436,6 +1569,7 @@ static void *create(obs_data_t *settings, obs_source_t *source, enum fx_pack_kin
 	struct fx_filter *f = bzalloc(sizeof(*f));
 	f->context = source;
 	f->kind = kind;
+	f->preview = kind == FX_KIND_TRANSITION && is_preview_copy(source);
 	f->hotkey = OBS_INVALID_HOTKEY_ID;
 	pthread_mutex_init(&f->lock, NULL);
 	pthread_mutex_init(&f->hotkey_lock, NULL);
@@ -1464,6 +1598,10 @@ static void fx_destroy(void *data)
 	gs_texrender_destroy(f->src_tr);
 	gs_texrender_destroy(f->out_tr);
 	gs_texture_destroy(f->blank);
+	for (size_t i = 0; i < 2; i++) {
+		gs_texrender_destroy(f->preview_tr[i]);
+		obs_weak_source_release(f->preview_scene[i]);
+	}
 	for (size_t k = 0; k < 8; k++)
 		gs_texrender_destroy(f->down_tr[k]);
 	if (f->pack)
