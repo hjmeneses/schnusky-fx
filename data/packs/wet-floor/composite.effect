@@ -1,0 +1,212 @@
+// Suelo mojado — ultimo pase: la imagen arriba; abajo, piso + reflejo segun cuanta agua hay.
+uniform texture2d image;
+uniform texture2d ground;
+uniform texture2d near_light;
+uniform texture2d far_light;
+uniform float2 uv_size;
+uniform float2 source_size;
+
+uniform float line_pos;
+uniform float view_height;
+uniform int fit;
+uniform int floor_kind;
+uniform float4 floor_color;
+uniform float wet;
+uniform float strength;
+uniform float gain;
+uniform float clarity;
+uniform float stretch;
+uniform float fade;
+uniform float4 tint;
+
+uniform float4x4 ViewProj;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float3 srgb_to_linear(float3 c)
+{
+	c = max(c, float3(0.0, 0.0, 0.0));
+	float3 lo = c / 12.92;
+	float3 hi = pow((c + 0.055) / 1.055, float3(2.4, 2.4, 2.4));
+	return lerp(hi, lo, step(c, float3(0.04045, 0.04045, 0.04045)));
+}
+
+float3 linear_to_srgb(float3 c)
+{
+	c = saturate(c);
+	float3 lo = c * 12.92;
+	float3 hi = 1.055 * pow(c, float3(0.41666, 0.41666, 0.41666)) - 0.055;
+	return lerp(hi, lo, step(c, float3(0.0031308, 0.0031308, 0.0031308)));
+}
+
+float hash21(float2 p)
+{
+	float3 p3 = frac(float3(p.x, p.y, p.x) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return frac((p3.x + p3.y) * p3.z);
+}
+
+// ---- Geometria: camara a altura 1 sobre el piso; la imagen es un muro parado en la linea del suelo.
+// t = distancia en pantalla por debajo de la linea, en altos de imagen.
+#define FOCAL 1.5
+
+float floorLine()
+{
+	return clamp(line_pos * 0.01, 0.05, 0.98);
+}
+
+// Cuanto queda el horizonte por arriba de la linea del suelo
+float horizonGap()
+{
+	return lerp(0.05, 0.9, view_height);
+}
+
+// Cuanto se corre el reflejo por unidad de inclinacion del agua: 0 donde el muro toca el piso
+float reach(float t)
+{
+	return FOCAL * t / (t + horizonGap());
+}
+
+// Alto de la imagen que queda arriba de la linea; al subirla, lo recortado tambien se refleja
+float topHeight()
+{
+	return fit == 1 ? 1.0 : floorLine();
+}
+
+// De (x, altura sobre la linea) a la fuente
+float2 wallUV(float x, float h)
+{
+	if (fit == 1)
+		return float2(x, 1.0 - h);
+	if (fit == 2)
+		return float2((x - 0.5) / floorLine() + 0.5, 1.0 - h / floorLine());
+	return float2(x, floorLine() - h);
+}
+
+// La fuente ya viene premultiplicada. Sale en luz lineal, premultiplicada y con las luces recuperadas.
+float4 wallLight(float x, float h)
+{
+	float2 uv = wallUV(x, h);
+	float4 s = image.SampleLevel(def_sampler, uv, 0.0);
+	float3 c = srgb_to_linear(s.a > 0.0 ? saturate(s.rgb / s.a) : float3(0.0, 0.0, 0.0));
+	float peak = max(c.r, max(c.g, c.b));
+	c *= 1.0 + gain * smoothstep(0.35, 1.0, peak) * 2.0;
+	float inside = (uv.x < 0.0 || uv.x > 1.0) ? 0.0 : 1.0;
+	return float4(c, 1.0) * s.a * inside;
+}
+
+// Las luces recuperadas pasan de 1: se doblan hacia el blanco en lugar de cortarse
+float3 shoulder(float3 c)
+{
+	float peak = max(c.r, max(c.g, c.b));
+	float over = max(peak - 0.7, 0.0);
+	float bent = min(peak, 0.7) + 0.3 * over / (over + 0.3);
+	c *= bent / max(peak, 0.0001);
+	return lerp(c, float3(bent, bent, bent), saturate(over * 0.04));
+}
+
+// Color con alfa directo, en luz lineal: lo que esta por debajo de la linea
+float4 floorAt(float2 uv)
+{
+	float t = max(uv.y - floorLine(), 0.0);
+	float4 g = ground.SampleLevel(def_sampler, uv, 0.0);
+	float water = g.r;
+	float down = t + horizonGap();
+	float z = FOCAL / down;
+	float facing = 1.0 / sqrt(1.0 + z * z); // 0 = al ras, 1 = desde arriba
+
+	// Donde pega el rayo reflejado: una inclinacion lo mueve mucho a lo alto y poco a lo ancho
+	float aspect = source_size.x / source_size.y;
+	float move = 2.0 * (reach(t) + 0.02);
+	float x = uv.x + g.b * move * facing / aspect;
+	float h = max((t + g.a * move) / max(stretch, 0.1), 0.0);
+	float top = topHeight();
+	float2 b = float2(x, 1.0 - h / top);
+
+	float4 nearL = near_light.SampleLevel(def_sampler, b, 0.0);
+	float4 farL = far_light.SampleLevel(def_sampler, b, 0.0);
+	float4 sharpL = wallLight(x, min(h, top));
+	float4 pool = lerp(nearL, sharpL, clarity);
+	float4 damp = lerp(nearL, farL, 0.75);
+
+	// Mas alla del borde de la imagen no hay que reflejar
+	float within = 1.0 - saturate((h / top - 1.0) * 8.0);
+	float away = exp(-fade * 3.5 * t / max(1.0 - floorLine(), 0.02));
+	float fresnel = 0.34 + 0.66 * pow(1.0 - facing, 3.0);
+	float mirror = saturate(fresnel * lerp(wet * 0.6, 1.0, water) * strength) * within * away;
+	float4 refl = lerp(damp, pool, water) * mirror;
+	refl.rgb *= srgb_to_linear(tint.rgb);
+
+	if (floor_kind == 2) {
+		float3 c = shoulder(refl.rgb);
+		float a = saturate(max(refl.a, max(c.r, max(c.g, c.b))));
+		return float4(c / max(a, 0.0001), a);
+	}
+
+	// Lo mojado se ve mas oscuro
+	float soak = max(wet * 0.7, water);
+	float3 base;
+	float a = 1.0;
+	if (floor_kind == 1 && fit == 0) {
+		float4 s = image.SampleLevel(def_sampler, uv, 0.0);
+		base = srgb_to_linear(s.a > 0.0 ? saturate(s.rgb / s.a) : float3(0.0, 0.0, 0.0)) * (1.0 - 0.5 * soak);
+		a = s.a;
+	} else {
+		float3 albedo = srgb_to_linear(floor_color.rgb) * max(g.g, 0.0) * (1.0 - 0.62 * soak);
+		float touch = 1.0 - 0.5 * exp(-t * 70.0); // sombra donde el muro toca el piso
+		base = albedo * touch * (1.0 + farL.rgb * 3.0 * exp(-t * 5.0));
+	}
+	return float4(shoulder(base * (1.0 - mirror * lerp(0.4, 1.0, water)) + refl.rgb), a);
+}
+
+float4 wallAt(float2 uv)
+{
+	float2 p = wallUV(uv.x, floorLine() - uv.y);
+	float4 s = image.SampleLevel(def_sampler, p, 0.0);
+	float2 px = max(fwidth(p), 0.00001);
+	float2 e = saturate(min(p, 1.0 - p) / px + 0.5);
+	s.a = saturate(s.a);
+	return float4(s.a > 0.0 ? saturate(s.rgb / s.a) : float3(0.0, 0.0, 0.0), s.a * (fit == 2 ? e.x * e.y : 1.0));
+}
+
+float4 PSComposite(VertData v_in) : TARGET
+{
+	float2 uv = v_in.uv;
+	float below = saturate((uv.y - floorLine()) / max(fwidth(uv.y), 0.00001) + 0.5);
+	float4 up = wallAt(uv);
+	float4 dn = floorAt(uv);
+	dn.rgb = linear_to_srgb(dn.rgb);
+	// ruido de medio nivel: los degradados oscuros no hacen escalones
+	dn.rgb += (hash21(floor(uv * uv_size)) - 0.5) / 255.0 * step(0.002, dn.a);
+
+	// OBS mezcla la salida del filtro con alfa directo
+	float a = lerp(up.a, dn.a, below);
+	float3 c = lerp(up.rgb * up.a, dn.rgb * dn.a, below) / max(a, 0.0001);
+	return float4(saturate(c), a);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSComposite(v_in);
+	}
+}

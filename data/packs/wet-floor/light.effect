@@ -1,0 +1,212 @@
+// Suelo mojado — pases 2 a 7: la luz de la imagen y sus versiones borrosas.
+// Todos guardan la parte de la imagen que se refleja, derecha: abajo (v = 1) esta la linea del suelo.
+uniform texture2d image;
+uniform float2 uv_size;
+uniform float2 source_size;
+
+uniform float line_pos;
+uniform float view_height;
+uniform int fit;
+uniform float gain;
+uniform float streak;
+uniform float spread;
+uniform float stretch;
+
+uniform float4x4 ViewProj;
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float3 srgb_to_linear(float3 c)
+{
+	c = max(c, float3(0.0, 0.0, 0.0));
+	float3 lo = c / 12.92;
+	float3 hi = pow((c + 0.055) / 1.055, float3(2.4, 2.4, 2.4));
+	return lerp(hi, lo, step(c, float3(0.04045, 0.04045, 0.04045)));
+}
+
+// ---- Geometria: camara a altura 1 sobre el piso; la imagen es un muro parado en la linea del suelo.
+// t = distancia en pantalla por debajo de la linea, en altos de imagen.
+#define FOCAL 1.5
+
+float floorLine()
+{
+	return clamp(line_pos * 0.01, 0.05, 0.98);
+}
+
+// Cuanto queda el horizonte por arriba de la linea del suelo
+float horizonGap()
+{
+	return lerp(0.05, 0.9, view_height);
+}
+
+// Cuanto se corre el reflejo por unidad de inclinacion del agua: 0 donde el muro toca el piso
+float reach(float t)
+{
+	return FOCAL * t / (t + horizonGap());
+}
+
+// Alto de la imagen que queda arriba de la linea; al subirla, lo recortado tambien se refleja
+float topHeight()
+{
+	return fit == 1 ? 1.0 : floorLine();
+}
+
+// De (x, altura sobre la linea) a la fuente
+float2 wallUV(float x, float h)
+{
+	if (fit == 1)
+		return float2(x, 1.0 - h);
+	if (fit == 2)
+		return float2((x - 0.5) / floorLine() + 0.5, 1.0 - h / floorLine());
+	return float2(x, floorLine() - h);
+}
+
+// La fuente ya viene premultiplicada. Sale en luz lineal, premultiplicada y con las luces recuperadas.
+float4 wallLight(float x, float h)
+{
+	float2 uv = wallUV(x, h);
+	float4 s = image.SampleLevel(def_sampler, uv, 0.0);
+	float3 c = srgb_to_linear(s.a > 0.0 ? saturate(s.rgb / s.a) : float3(0.0, 0.0, 0.0));
+	float peak = max(c.r, max(c.g, c.b));
+	c *= 1.0 + gain * smoothstep(0.35, 1.0, peak) * 2.0;
+	float inside = (uv.x < 0.0 || uv.x > 1.0) ? 0.0 : 1.0;
+	return float4(c, 1.0) * s.a * inside;
+}
+
+// Cuadro reducido, sin perder luces chicas
+float4 PSLight(VertData v_in) : TARGET
+{
+	float2 o = 0.25 / uv_size;
+	float top = topHeight();
+	float h = (1.0 - v_in.uv.y) * top;
+	float4 c = wallLight(v_in.uv.x - o.x, h - o.y * top) + wallLight(v_in.uv.x + o.x, h - o.y * top)
+		 + wallLight(v_in.uv.x - o.x, h + o.y * top) + wallLight(v_in.uv.x + o.x, h + o.y * top);
+	return c * 0.25;
+}
+
+// Un piso rugoso reparte la luz mucho mas a lo largo que a lo ancho, y mas mientras mas lejos del muro
+float4 blurV(float2 uv, float rough)
+{
+	float top = topHeight();
+	float r = rough * reach((1.0 - uv.y) * top / max(stretch, 0.1)) / top + 0.5 / uv_size.y;
+	float4 acc = float4(0.0, 0.0, 0.0, 0.0);
+	float wsum = 0.0;
+	for (int i = 0; i < 25; i++) {
+		float x = (float(i) - 12.0) / 12.0;
+		float w = exp(-3.0 * x * x);
+		acc += image.SampleLevel(def_sampler, float2(uv.x, uv.y + x * r), 0.0) * w;
+		wsum += w;
+	}
+	return acc / wsum;
+}
+
+float4 blurH(float2 uv, float rough)
+{
+	float aspect = source_size.x / source_size.y;
+	float r = rough * reach((1.0 - uv.y) * topHeight() / max(stretch, 0.1)) / aspect + 0.5 / uv_size.x;
+	float4 acc = float4(0.0, 0.0, 0.0, 0.0);
+	float wsum = 0.0;
+	for (int i = 0; i < 17; i++) {
+		float x = (float(i) - 8.0) / 8.0;
+		float w = exp(-3.0 * x * x);
+		acc += image.SampleLevel(def_sampler, float2(uv.x + x * r, uv.y), 0.0) * w;
+		wsum += w;
+	}
+	return acc / wsum;
+}
+
+float4 PSNearV(VertData v_in) : TARGET
+{
+	return blurV(v_in.uv, 0.015 + 0.07 * streak);
+}
+
+float4 PSNearH(VertData v_in) : TARGET
+{
+	return blurH(v_in.uv, 0.004 + 0.03 * spread);
+}
+
+float4 PSFarV(VertData v_in) : TARGET
+{
+	return blurV(v_in.uv, 0.04 + 0.4 * streak);
+}
+
+float4 PSFarV2(VertData v_in) : TARGET
+{
+	return blurV(v_in.uv, 0.02 + 0.16 * streak);
+}
+
+float4 PSFarH(VertData v_in) : TARGET
+{
+	return blurH(v_in.uv, 0.012 + 0.11 * spread);
+}
+
+technique Light
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSLight(v_in);
+	}
+}
+
+technique NearV
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSNearV(v_in);
+	}
+}
+
+technique NearH
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSNearH(v_in);
+	}
+}
+
+technique FarV
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSFarV(v_in);
+	}
+}
+
+technique FarV2
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSFarV2(v_in);
+	}
+}
+
+technique FarH
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSFarH(v_in);
+	}
+}

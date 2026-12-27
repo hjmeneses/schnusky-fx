@@ -6,12 +6,13 @@
 
 Plugin nativo para OBS Studio que ejecuta efectos multipase empaquetados como *packs*. Un pack es una carpeta con un `pack.json` y sus `.effect`; el plugin genera la interfaz, encadena los pases y **recarga en caliente** al guardar cambios. Agregar un efecto nuevo no requiere recompilar.
 
-Incluye seis packs, cinco para filtros y uno para transiciones de escena:
+Incluye siete packs, seis para filtros y uno para transiciones de escena:
 
 - **Schnusky Optical Bokeh**: simulador de lente con diafragma de N hojas, curvatura, swirl tipo Petzval, cat's eye, anamórfico, espejo catadióptrico, aberración esférica, anillos de cebolla, aberración cromática y aperturas PNG. Trae 8 presets.
 - **Tele de tubo**: cinescopio con rejilla de apertura, pantalla cilíndrica, hilos tensores y líneas que engordan con el brillo. Trae 7 presets: tres Trinitron, monitor de estudio, tele de los 60 y fósforo verde o ámbar. Se enciende y se apaga con un atajo.
 - **Lluvia digital**: columnas de caracteres que caen, con los estilos de las películas (1999 y 2003) o uno libre. También puede revelar la imagen y, con un mapa de profundidad, pasar por detrás de lo que está delante. Trae 6 presets.
 - **Títulos voladores**: tu texto llega desde el espacio y se va dejando una estela de luz hacia la cámara, como en los créditos de las películas de superhéroes de los 70. Hace créditos iniciales, finales y escudos de colores, y se dispara con un atajo. Trae 6 presets.
+- **Suelo mojado**: la imagen se refleja en un piso mojado en perspectiva, con charcos nítidos, asfalto húmedo que estira las luces, ondas y gotas. El piso puede ser asfalto, el de tu imagen o transparente. Trae 7 presets.
 - **Emblema giratorio** (transición): la escena gira cada vez más rápido, cambia a la nueva en pleno giro y frena, mientras una silueta se acerca a la cámara, como en las series de superhéroes de los 60. La silueta es un murciélago, una estrella o tu PNG. Trae 4 presets.
 - **Halación de película**: pack de ejemplo corto, para usarlo como plantilla.
 
@@ -259,6 +260,18 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 - **Escudo:** cada forma de color se extruye por separado y conserva su color. *Se ve a través de la estela* ajusta cuánto se distingue el dibujo.
 - **Costo:** por cuadro a 1080p en una GTX 1650 Ti, unos 2.2 ms en la pausa de lectura, 2.6 ms con la estela y hasta 3.5 ms cuando llena la pantalla.
 
+## Notas de Suelo mojado
+
+![Cuatro presets: una calle de noche con charcos, la misma con gotas de lluvia, un espejo de agua y un texto anaranjado reflejado en el asfalto](docs/wet-floor.jpg)
+
+*Presets Calle de noche, Lluvia y Espejo de agua, y un texto con transparencia, dibujados con el plugin fuera de OBS.*
+
+- **Dónde ponerlo:** el piso ocupa la parte baja de la fuente. Un texto necesita ese espacio: pon el filtro en una escena que lo contenga, no en el texto directo. *Línea del suelo* va donde se apoya el texto o el sujeto.
+- **Acomodo:** *Tapar lo de abajo* deja la imagen en su lugar; *Subir* y *Encoger* le hacen espacio al piso.
+- **Piso:** *Asfalto*, *El de la imagen* (moja el suelo que ya sale en ella) o *Transparente*, que deja solo el reflejo para ponerlo sobre otra fuente.
+- **Ocho pases:** **piso** (charcos, asfalto, ondas y gotas en perspectiva), **luz** a 1/2 de resolución, dos de **reflejo cercano** a 1/2, tres de **reflejo rugoso** a 1/4 y **composición**. El desenfoque crece con la distancia al muro y es mayor a lo largo que a lo ancho, como en el asfalto real.
+- **Límite:** *El de la imagen* moja todo lo que está debajo de la línea, también a una persona parada ahí.
+
 ## Notas de Emblema giratorio
 
 ![Seis momentos: el murciélago sobre un atardecer, dos cuadros del giro, la escena nueva de una ciudad de noche, un escudo hexagonal y una estrella dorada](docs/spinning-emblem.jpg)
@@ -304,12 +317,13 @@ GPL-2.0-or-later, igual que libobs.
 
 A native OBS Studio plugin that runs multi-pass effects packaged as *packs*. A pack is a folder with a `pack.json` and its `.effect` files; the plugin builds the UI, chains the passes and **hot-reloads** when you save changes. Adding a new effect does not require recompiling.
 
-It ships with six packs, five for filters and one for scene transitions:
+It ships with seven packs, six for filters and one for scene transitions:
 
 - **Schnusky Optical Bokeh**: a lens simulator with an N-blade aperture, blade curvature, Petzval-style swirl, cat's eye, anamorphic squeeze, catadioptric mirror, spherical aberration, onion rings, chromatic aberration and PNG apertures. It includes 8 presets.
 - **CRT television**: an aperture-grille tube with a cylindrical screen, damper wires and scanlines that widen with brightness. It includes 7 presets: three Trinitrons, a studio monitor, a 60s TV set and green or amber phosphor. It turns on and off with a hotkey.
 - **Digital rain**: falling columns of characters, in the style of the films (1999 and 2003) or a free one. It can also reveal the picture and, with a depth map, pass behind what is in front. It includes 6 presets.
 - **Flying titles**: your text arrives from space and leaves a streak of light toward the camera, as in the credits of 70s superhero films. It does opening credits, closing credits and color emblems, and it can be triggered with a hotkey. It includes 6 presets.
+- **Wet floor**: the picture is reflected on a wet floor in perspective, with sharp puddles, damp asphalt that stretches the lights, ripples and drops. The floor can be asphalt, the picture's own or transparent. It includes 7 presets.
 - **Spinning emblem** (transition): the scene spins faster and faster, switches to the new one mid-spin and slows down while a silhouette comes toward the camera, as in 60s superhero TV. The silhouette is a bat, a star or your PNG. It includes 4 presets.
 - **Film halation**: a short example pack, meant to be used as a template.
 
@@ -544,6 +558,18 @@ OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work 
 - **Hollow typeface:** for outline fonts. The font's line is the light, so it keeps its corners and double strokes. Try an exposure of 3 with them.
 - **Emblem:** each color shape is extruded separately and keeps its color. *Shows through the streak* sets how clearly the drawing is seen.
 - **Cost:** per frame at 1080p on a GTX 1650 Ti, about 2.2 ms in the reading pause, 2.6 ms with the streak and up to 3.5 ms when it fills the screen.
+
+### Wet floor notes
+
+<img src="docs/wet-floor.jpg" alt="Four presets: a street at night with puddles, the same one with raindrops, a water mirror and orange text reflected on the asphalt" width="900">
+
+*Street at night, Rain and Water mirror presets, and text with transparency, rendered with the plugin outside OBS.*
+
+- **Where to put it:** the floor takes the lower part of the source. Text needs that room: put the filter on a scene that contains it, not on the text itself. *Floor line* goes where the text or subject stands.
+- **Placement:** *Cover what is below* leaves the picture where it is; *Move up* and *Shrink* make room for the floor.
+- **Floor:** *Asphalt*, *The picture's own* (wets the ground already in it) or *Transparent*, which leaves only the reflection to lay over another source.
+- **Eight passes:** **ground** (puddles, asphalt, ripples and drops in perspective), **light** at 1/2 resolution, two of **near reflection** at 1/2, three of **rough reflection** at 1/4 and **composite**. The blur grows with the distance to the wall and is longer than it is wide, as on real asphalt.
+- **Limit:** *The picture's own* wets everything below the line, including a person standing there.
 
 ### Spinning emblem notes
 
