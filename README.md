@@ -59,6 +59,17 @@ Luego pulsa **Recargar packs**. Si un pack del usuario tiene el mismo `id` que u
 
 Con una fuente muy grande, por ejemplo una imagen de 6K reducida en la escena, el efecto trabaja al tamaño completo de la fuente y puede bajar los cuadros por segundo de todo OBS. **Resolución de proceso** (Original, 2160p, 1440p, 1080p o 720p) limita el lado corto al que trabajan los pases. La fuente se reduce a mitades, promediando, y el resultado se estira de vuelta a su tamaño. En una prueba con una imagen de 6K y Optical Bokeh, OBS pasó de 18 fps con cuadros saltados a 30 fps estables con 1080p.
 
+### Video con su profundidad al lado
+
+*Desde la versión 0.6.0.* El bokeh y la lluvia digital pueden usar la profundidad de un **video** sin calcular nada en vivo: el mapa va dentro del mismo archivo, junto a la imagen, así que nunca se desfasan.
+
+1. Prepara el video con [`depth_video.py`](https://github.com/hjmeneses/schnusky-depth/blob/main/tools/depth_video.py), de Schnusky Depth. Calcula el mapa una sola vez y entrega un video del doble de ancho: la imagen a la izquierda y el mapa en gris a la derecha (blanco = cerca).
+2. Agrégalo en OBS como fuente multimedia y ponle el filtro Schnusky FX.
+3. En **Profundidad en el video** elige **A la derecha de la imagen**. La fuente vuelve a su ancho normal y el efecto recibe el mapa. También sirve con el mapa debajo.
+4. Ajusta el efecto: en el bokeh, *Distancia de enfoque*; en la lluvia, *Lluvia de los estilos de película* o las capas delantera y trasera.
+
+El ajuste es del motor, no del pack: cualquier pack con el parámetro `depth_map` recibe el mapa sin cambios. En una GTX 1650 Ti, el video doble de 1080p cuesta 1.1 ms más por cuadro que uno normal en 8 bits, y 3.5 ms más en 10 bits. Si apagas el filtro, OBS muestra las dos mitades.
+
 ---
 
 ## Compilación (CI)
@@ -298,7 +309,7 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 ## Limitaciones conocidas
 
 - Los packs trabajan en SDR/sRGB. En un lienzo HDR la imagen que reciben se convierte a SDR y pierde sus luces HDR; con una transición, solo mientras corre.
-- La profundidad depende de la máscara o del mapa que le des; el plugin no estima profundidad.
+- La profundidad depende de la máscara, del mapa o del video con mapa que le des; el plugin no estima profundidad.
 - Los pases están limitados a 32 por pack.
 
 ## Transparencia y uso de IA
@@ -364,6 +375,17 @@ Then press **Reload packs**. A user pack with the same `id` as a bundled one rep
 #### Processing resolution
 
 With a very large source, for example a 6K image scaled down in the scene, the effect works at the source's full size and can drop the frame rate of all of OBS. **Processing resolution** (Original, 2160p, 1440p, 1080p or 720p) caps the short side the passes work at. The source is halved step by step, averaging, and the result is stretched back to its size. In a test with a 6K image and Optical Bokeh, OBS went from 18 fps with skipped frames to a steady 30 fps at 1080p.
+
+#### Video with its depth next to it
+
+*Since version 0.6.0.* The bokeh and the digital rain can use the depth of a **video** without computing anything live: the map is inside the same file, next to the picture, so they never drift apart.
+
+1. Prepare the video with [`depth_video.py`](https://github.com/hjmeneses/schnusky-depth/blob/main/tools/depth_video.py), from Schnusky Depth. It computes the map once and writes a video twice as wide: the picture on the left and the map in gray on the right (white = near).
+2. Add it to OBS as a media source and give it the Schnusky FX filter.
+3. Set **Depth in the video** to **To the right of the picture**. The source goes back to its normal width and the effect gets the map. A map below the picture works too.
+4. Tune the effect: in the bokeh, *Focus distance*; in the rain, *Rain of the film styles* or the front and back layers.
+
+The setting belongs to the engine, not the pack: any pack with the `depth_map` parameter gets the map unchanged. On a GTX 1650 Ti, the double-width 1080p video costs 1.1 ms more per frame than a normal one in 8 bits, and 3.5 ms more in 10 bits. If you turn the filter off, OBS shows both halves.
 
 ### Build (CI)
 
@@ -598,7 +620,7 @@ OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work 
 ### Known limitations
 
 - Packs work in SDR/sRGB. On an HDR canvas the image they receive is converted to SDR and loses its HDR highlights; with a transition, only while it runs.
-- Depth depends on the mask or map you give it; the plugin does not estimate depth.
+- Depth depends on the mask, the map or the video with a map you give it; the plugin does not estimate depth.
 - Passes are limited to 32 per pack.
 
 ### Development Transparency & AI Disclosure

@@ -36,10 +36,12 @@
 #include <string.h>
 
 #include "pack.h"
+#include "source-color.h"
 
 #define S_PACK "pack"
 #define S_PRESET "preset"
 #define S_MAX_RES "max_resolution"
+#define S_DEPTH_LAYOUT "depth_layout"
 #define DEFAULT_PACK "optical-bokeh"
 #define DEFAULT_TRANSITION "spinning-emblem"
 #define GROUP_PREFIX "grp."
@@ -73,6 +75,9 @@ struct fx_trash {
 	struct fx_trash *next;
 };
 
+/* un video que trae su mapa de profundidad en gris (blanco = cerca) en la otra mitad */
+enum depth_layout { DEPTH_NONE = 0, DEPTH_RIGHT = 1, DEPTH_BELOW = 2 };
+
 struct fx_filter {
 	obs_source_t *context;
 	enum fx_pack_kind kind; /* filtro o transición: es la misma estructura */
@@ -99,6 +104,11 @@ struct fx_filter {
 	gs_texture_t *full_tex;     /* fuente a tamaño original, solo durante fx_render */
 	struct fx_trash *trash;
 	int max_res; /* lado corto máximo de proceso; 0 = original */
+
+	/* video con su profundidad al lado (enum depth_layout) */
+	int depth_layout;
+	gs_texrender_t *half_tr[2]; /* imagen y profundidad, ya separadas */
+	gs_texture_t *split_depth;  /* solo durante fx_render */
 
 	/* transición */
 	gs_texture_t *scene[2]; /* las dos escenas, solo durante el dibujo */
@@ -237,6 +247,8 @@ static void release_unused(struct fx_filter *f)
 	empty_trash(f);
 	drop_texture(&f->src_tr, GS_RGBA);
 	drop_texture(&f->out_tr, GS_RGBA);
+	for (size_t k = 0; k < 2; k++)
+		drop_texture(&f->half_tr[k], GS_RGBA);
 	for (size_t k = 0; k < 8; k++)
 		drop_texture(&f->down_tr[k], GS_RGBA);
 	for (size_t i = 0; f->pack && f->values && i < f->pack->param_count; i++)
@@ -301,6 +313,7 @@ static void apply_settings(struct fx_filter *f, obs_data_t *settings, bool force
 {
 	const char *pack_id = obs_data_get_string(settings, S_PACK);
 	f->max_res = (int)obs_data_get_int(settings, S_MAX_RES);
+	f->depth_layout = (int)obs_data_get_int(settings, S_DEPTH_LAYOUT);
 	bool changed = force_reload || !f->pack_id || strcmp(f->pack_id, pack_id) != 0;
 
 	if (changed) {
@@ -600,6 +613,7 @@ static void bind_params(struct fx_filter *f, gs_effect_t *e)
 static gs_texture_t *render_into(gs_texrender_t *tr, obs_source_t *src, uint32_t w, uint32_t h, bool default_render)
 {
 	gs_texture_t *tex = NULL;
+	const bool prev_linear = source_color_begin(src);
 	gs_texrender_reset(tr);
 	gs_blend_state_push();
 	gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
@@ -616,6 +630,7 @@ static gs_texture_t *render_into(gs_texrender_t *tr, obs_source_t *src, uint32_t
 		tex = gs_texrender_get_texture(tr);
 	}
 	gs_blend_state_pop();
+	gs_set_linear_srgb(prev_linear);
 	return tex;
 }
 
@@ -628,6 +643,48 @@ static gs_texture_t *render_target(struct fx_filter *f, obs_source_t *target, ob
 	bool custom = (flags & OBS_SOURCE_CUSTOM_DRAW) != 0;
 	bool async = (flags & OBS_SOURCE_ASYNC) != 0;
 	return render_into(f->src_tr, target, w, h, target == parent && !custom && !async);
+}
+
+/* Pasa una mitad del video (k = 0 la imagen, 1 la profundidad) a su propia textura de w x h, para que ningún pase
+ * mezcle las dos al leer cerca de la costura. */
+static gs_texture_t *take_half(struct fx_filter *f, int k, gs_texture_t *tex, uint32_t w, uint32_t h)
+{
+	if (!f->half_tr[k])
+		f->half_tr[k] = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+	gs_texture_t *half = NULL;
+	const bool prev_srgb = gs_framebuffer_srgb_enabled();
+	gs_enable_framebuffer_srgb(false);
+	gs_texrender_reset(f->half_tr[k]);
+	gs_blend_state_push();
+	gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+	if (gs_texrender_begin(f->half_tr[k], w, h)) {
+		const uint32_t x = k && f->depth_layout == DEPTH_RIGHT ? w : 0;
+		const uint32_t y = k && f->depth_layout == DEPTH_BELOW ? h : 0;
+		gs_effect_t *def = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+		gs_ortho(0.0f, (float)w, 0.0f, (float)h, -100.0f, 100.0f);
+		gs_effect_set_texture(gs_effect_get_param_by_name(def, "image"), tex);
+		while (gs_effect_loop(def, "Draw"))
+			gs_draw_sprite_subregion(tex, 0, x, y, w, h);
+		gs_texrender_end(f->half_tr[k]);
+		half = gs_texrender_get_texture(f->half_tr[k]);
+	}
+	gs_blend_state_pop();
+	gs_enable_framebuffer_srgb(prev_srgb);
+	return half;
+}
+
+/* el parámetro del Depth Contract */
+static bool is_depth_map(const struct fx_param *p)
+{
+	return p->type == FX_IMAGE && strcmp(p->id, "depth_map") == 0;
+}
+
+static bool uses_depth(const struct fx_pack *pack)
+{
+	for (size_t i = 0; i < pack->param_count; i++)
+		if (is_depth_map(&pack->params[i]))
+			return true;
+	return false;
 }
 
 /* Reduce tex (w x h) a pw x ph a mitades: cada paso bilineal a la mitad promedia
@@ -719,6 +776,9 @@ static void prepare_param_textures(struct fx_filter *f, obs_source_t *parent)
 			}
 			obs_source_release(s);
 
+		} else if (f->split_depth && is_depth_map(p)) {
+			/* un gris (R = G = d) cumple la fórmula del contrato: (R * 65280 + G * 255) / 65535 = d */
+			v->tex = f->split_depth;
 		} else if (p->type == FX_IMAGE) {
 			load_image_param(pack, v);
 		}
@@ -797,6 +857,23 @@ static bool switched_off(const struct fx_filter *f)
 	return p && p->settle > 0.0 && f->values[i].num == 0.0 && f->values[i].since > (float)p->settle;
 }
 
+/* de una textura sRGB a la salida; en un lienzo de 10 bits o HDR, convertida a luz lineal */
+static void draw_output(gs_texture_t *tex, uint32_t w, uint32_t h)
+{
+	const bool linear = gs_get_color_space() != GS_CS_SRGB;
+	const bool prev_srgb = gs_framebuffer_srgb_enabled();
+	gs_effect_t *def = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+	gs_eparam_t *image = gs_effect_get_param_by_name(def, "image");
+	gs_enable_framebuffer_srgb(linear);
+	if (linear)
+		gs_effect_set_texture_srgb(image, tex);
+	else
+		gs_effect_set_texture(image, tex);
+	while (gs_effect_loop(def, "Draw"))
+		gs_draw_sprite(tex, 0, w, h);
+	gs_enable_framebuffer_srgb(prev_srgb);
+}
+
 /* Dibuja la cadena de pases. w x h es la salida; pw x ph, el tamaño de proceso. Los packs escriben sRGB: en
  * un lienzo de 10 bits o HDR, que guarda luz lineal, el último pase va a una textura y de ahí se convierte. */
 static void run_passes(struct fx_filter *f, gs_texture_t *src_tex, uint32_t w, uint32_t h, uint32_t pw, uint32_t ph,
@@ -852,18 +929,43 @@ static void run_passes(struct fx_filter *f, gs_texture_t *src_tex, uint32_t w, u
 		gs_blend_state_pop();
 	}
 
-	if (indirect && n > 0 && outs[n - 1]) {
-		gs_effect_t *def = obs_get_base_effect(OBS_EFFECT_DEFAULT);
-		gs_eparam_t *image = gs_effect_get_param_by_name(def, "image");
-		gs_enable_framebuffer_srgb(linear);
-		if (linear)
-			gs_effect_set_texture_srgb(image, outs[n - 1]);
-		else
-			gs_effect_set_texture(image, outs[n - 1]);
-		while (gs_effect_loop(def, "Draw"))
-			gs_draw_sprite(outs[n - 1], 0, w, h);
-	}
+	if (indirect && n > 0 && outs[n - 1])
+		draw_output(outs[n - 1], w, h);
 	gs_enable_framebuffer_srgb(prev_srgb);
+}
+
+/* Sin nada que dibujar, la fuente pasa como está; si trae su profundidad al lado, solo la imagen. */
+static void pass_through(struct fx_filter *f, obs_source_t *target, obs_source_t *parent, uint32_t w, uint32_t h)
+{
+	if (f->depth_layout == DEPTH_NONE || !target || !parent || !w || !h) {
+		const bool prev_linear = source_color_begin(target);
+		obs_source_skip_video_filter(f->context);
+		gs_set_linear_srgb(prev_linear);
+		return;
+	}
+	f->holds_textures = true;
+	f->since_render = 0.0f;
+	gs_texture_t *tex = render_target(f, target, parent, f->depth_layout == DEPTH_RIGHT ? w * 2 : w,
+					  f->depth_layout == DEPTH_BELOW ? h * 2 : h);
+	tex = tex ? take_half(f, 0, tex, w, h) : NULL;
+	if (tex)
+		draw_output(tex, w, h);
+}
+
+static uint32_t fx_width(void *data)
+{
+	const struct fx_filter *f = data;
+	obs_source_t *target = obs_filter_get_target(f->context);
+	const uint32_t w = target ? obs_source_get_base_width(target) : 0;
+	return f->depth_layout == DEPTH_RIGHT ? w / 2 : w;
+}
+
+static uint32_t fx_height(void *data)
+{
+	const struct fx_filter *f = data;
+	obs_source_t *target = obs_filter_get_target(f->context);
+	const uint32_t h = target ? obs_source_get_base_height(target) : 0;
+	return f->depth_layout == DEPTH_BELOW ? h / 2 : h;
 }
 
 static void fx_render(void *data, gs_effect_t *unused)
@@ -873,17 +975,19 @@ static void fx_render(void *data, gs_effect_t *unused)
 
 	obs_source_t *target = obs_filter_get_target(f->context);
 	obs_source_t *parent = obs_filter_get_parent(f->context);
-	uint32_t w = target ? obs_source_get_base_width(target) : 0;
-	uint32_t h = target ? obs_source_get_base_height(target) : 0;
+	const uint32_t full_w = target ? obs_source_get_base_width(target) : 0;
+	const uint32_t full_h = target ? obs_source_get_base_height(target) : 0;
 
 	pthread_mutex_lock(&f->lock);
+	const uint32_t w = f->depth_layout == DEPTH_RIGHT ? full_w / 2 : full_w;
+	const uint32_t h = f->depth_layout == DEPTH_BELOW ? full_h / 2 : full_h;
 	empty_trash(f);
 	if (f->compile_dirty)
 		compile_pack(f);
 
 	if (!target || !parent || !w || !h || !f->pack || !f->compiled_ok || !f->values) {
+		pass_through(f, target, parent, w, h);
 		pthread_mutex_unlock(&f->lock);
-		obs_source_skip_video_filter(f->context);
 		return;
 	}
 
@@ -900,14 +1004,21 @@ static void fx_render(void *data, gs_effect_t *unused)
 	}
 
 	f->holds_textures = true;
-	gs_texture_t *src_tex = render_target(f, target, parent, w, h);
+	gs_texture_t *src_tex = render_target(f, target, parent, full_w, full_h);
+	if (src_tex && f->depth_layout != DEPTH_NONE) {
+		if (uses_depth(f->pack))
+			f->split_depth = take_half(f, 1, src_tex, w, h);
+		src_tex = take_half(f, 0, src_tex, w, h);
+	}
 	if (!src_tex) {
+		f->split_depth = NULL;
 		pthread_mutex_unlock(&f->lock);
 		obs_source_skip_video_filter(f->context);
 		return;
 	}
 
 	prepare_param_textures(f, parent);
+	f->split_depth = NULL;
 	advance_history(f);
 	const bool idle = switched_off(f);
 	if (!idle) {
@@ -1503,6 +1614,13 @@ static obs_properties_t *make_properties(struct fx_filter *f, enum fx_pack_kind 
 		obs_property_list_add_int(res, "1080p", 1080);
 		obs_property_list_add_int(res, "720p", 720);
 		obs_property_set_long_description(res, T("MaxResolution.Description"));
+
+		obs_property_t *depth = obs_properties_add_list(props, S_DEPTH_LAYOUT, T("DepthLayout"),
+								OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+		obs_property_list_add_int(depth, T("DepthLayout.None"), DEPTH_NONE);
+		obs_property_list_add_int(depth, T("DepthLayout.Right"), DEPTH_RIGHT);
+		obs_property_list_add_int(depth, T("DepthLayout.Below"), DEPTH_BELOW);
+		obs_property_set_long_description(depth, T("DepthLayout.Description"));
 	}
 
 	if (f)
@@ -1545,6 +1663,7 @@ static void set_defaults(obs_data_t *settings, const char *pack_id)
 	obs_data_set_default_string(settings, S_PACK, pack_id);
 	obs_data_set_default_string(settings, S_PRESET, "");
 	obs_data_set_default_int(settings, S_MAX_RES, 0);
+	obs_data_set_default_int(settings, S_DEPTH_LAYOUT, DEPTH_NONE);
 	char *dir = fx_registry_dir_for(pack_id);
 	if (dir) {
 		struct fx_pack *pack = fx_pack_load(dir, NULL);
@@ -1599,6 +1718,7 @@ static void fx_destroy(void *data)
 	gs_texrender_destroy(f->out_tr);
 	gs_texture_destroy(f->blank);
 	for (size_t i = 0; i < 2; i++) {
+		gs_texrender_destroy(f->half_tr[i]);
 		gs_texrender_destroy(f->preview_tr[i]);
 		obs_weak_source_release(f->preview_scene[i]);
 	}
@@ -1628,6 +1748,8 @@ struct obs_source_info schnusky_fx_filter = {
 	.update = fx_update,
 	.get_defaults = fx_filter_defaults,
 	.get_properties = fx_filter_properties,
+	.get_width = fx_width,
+	.get_height = fx_height,
 	.video_render = fx_render,
 	.video_tick = fx_tick,
 	.filter_add = fx_filter_add,
