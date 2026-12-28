@@ -24,7 +24,7 @@ Incluye siete packs, seis para filtros y uno para transiciones de escena:
 
 *Esta segunda imagen sale de `scripts/simulate_bokeh.py`, una réplica en NumPy de los shaders. No es una captura de OBS.*
 
-**Estado:** versión 0.4.0, compilada para OBS 33 y probada en Windows. Los paquetes de macOS y Ubuntu salen del mismo código, sin pruebas en esas plataformas.
+**Estado:** versión 0.5.0, compilada para OBS 33 y probada en Windows. Los paquetes de macOS y Ubuntu salen del mismo código, sin pruebas en esas plataformas.
 
 ---
 
@@ -270,6 +270,7 @@ OBS traduce los `.effect` a GLSL en Linux y macOS. Para que un mismo archivo fun
 - **Acomodo:** *Tapar lo de abajo* deja la imagen en su lugar; *Subir* y *Encoger* le hacen espacio al piso.
 - **Piso:** *Asfalto*, *El de la imagen* (moja el suelo que ya sale en ella) o *Transparente*, que deja solo el reflejo para ponerlo sobre otra fuente.
 - **Ocho pases:** **piso** (charcos, asfalto, ondas y gotas en perspectiva), **luz** a 1/2 de resolución, dos de **reflejo cercano** a 1/2, tres de **reflejo rugoso** a 1/4 y **composición**. El desenfoque crece con la distancia al muro y es mayor a lo largo que a lo ancho, como en el asfalto real.
+- **Costo:** de 1.7 a 2 ms por cuadro a 1080p en una GTX 1650 Ti; el más caro es *Lluvia*.
 - **Límite:** *El de la imagen* moja todo lo que está debajo de la línea, también a una persona parada ahí.
 
 ## Notas de Emblema giratorio
@@ -331,7 +332,7 @@ It ships with seven packs, six for filters and one for scene transitions:
 
 *Captured in OBS Studio 33: Optical Bokeh with default values (left) and Film halation (right). The preset image above comes from `scripts/simulate_bokeh.py`, a NumPy replica of the shaders, not from OBS.*
 
-**Status:** version 0.4.0, built for OBS 33 and tested on Windows. The macOS and Ubuntu packages are built from the same code and untested on those platforms.
+**Status:** version 0.5.0, built for OBS 33 and tested on Windows. The macOS and Ubuntu packages are built from the same code and untested on those platforms.
 
 ### Install
 
@@ -569,6 +570,7 @@ OBS translates `.effect` files to GLSL on Linux and macOS. For one file to work 
 - **Placement:** *Cover what is below* leaves the picture where it is; *Move up* and *Shrink* make room for the floor.
 - **Floor:** *Asphalt*, *The picture's own* (wets the ground already in it) or *Transparent*, which leaves only the reflection to lay over another source.
 - **Eight passes:** **ground** (puddles, asphalt, ripples and drops in perspective), **light** at 1/2 resolution, two of **near reflection** at 1/2, three of **rough reflection** at 1/4 and **composite**. The blur grows with the distance to the wall and is longer than it is wide, as on real asphalt.
+- **Cost:** 1.7 to 2 ms per frame at 1080p on a GTX 1650 Ti; *Rain* is the most expensive.
 - **Limit:** *The picture's own* wets everything below the line, including a person standing there.
 
 ### Spinning emblem notes
